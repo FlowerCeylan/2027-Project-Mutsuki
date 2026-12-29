@@ -19,7 +19,7 @@ local function draw_frame(x, y, w, h, border_col)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
-function retro_ui.new(items_image)
+function retro_ui.new(items_image, log)
   local font_main = love.graphics.newFont(FONT_PATH, 24, "mono")
   local font_small = love.graphics.newFont(FONT_PATH, 12, "mono")
   font_main:setFilter("nearest", "nearest")
@@ -41,6 +41,7 @@ function retro_ui.new(items_image)
     font_small = font_small,
     items_image = items_image,
     item_quads = item_quads,
+    log = log,
     dialogue = nil,
     choice = nil,
     modal = nil,
@@ -49,6 +50,12 @@ function retro_ui.new(items_image)
     toast_text = nil,
     toast_timer = 0,
   }
+
+  local function log_ui(tag, fields)
+    if ui.log then
+      ui.log:info(tag, fields)
+    end
+  end
 
   local function measure_main(s)
     return ui.font_main:getWidth(s)
@@ -62,6 +69,17 @@ function retro_ui.new(items_image)
     return self.dialogue ~= nil or self.choice ~= nil or self.modal ~= nil
   end
 
+  function ui:get_blocking_kind()
+    if self.dialogue then
+      return "dialogue"
+    elseif self.choice then
+      return "choice"
+    elseif self.modal then
+      return "modal:" .. tostring(self.modal.kind)
+    end
+    return "none"
+  end
+
   function ui:show_banner(text)
     self.banner_text = text
     self.banner_timer = 2.6
@@ -73,20 +91,34 @@ function retro_ui.new(items_image)
   end
 
   function ui:open_dialogue(lines, on_done)
-    if not lines or #lines == 0 then
+    if type(lines) == "string" then
+      lines = { lines }
+    end
+    local pages = {}
+    if type(lines) == "table" then
+      for i = 1, #lines do
+        local raw = lines[i]
+        if type(raw) == "string" and #raw > 0 then
+          local wrapped = cjk_wrap.wrap(raw, 552, measure_main)
+          local total = utf8_util.len(table.concat(wrapped))
+          if total > 0 then
+            pages[#pages + 1] = {
+              lines = wrapped,
+              total_chars = total,
+            }
+          end
+        end
+      end
+    end
+    if #pages == 0 then
+      log_ui("ui_dialogue_empty_skipped", {})
       if on_done then
         on_done()
       end
       return
     end
-    local pages = {}
-    for i = 1, #lines do
-      local wrapped = cjk_wrap.wrap(lines[i], 552, measure_main)
-      pages[#pages + 1] = {
-        lines = wrapped,
-        total_chars = utf8_util.len(table.concat(wrapped)),
-      }
-    end
+    self.choice = nil
+    self.modal = nil
     self.dialogue = {
       pages = pages,
       page_idx = 1,
@@ -94,9 +126,16 @@ function retro_ui.new(items_image)
       char_acc = 0,
       on_done = on_done,
     }
+    log_ui("ui_open", { kind = "dialogue", pages = #pages })
   end
 
   function ui:open_choice(prompt, options, on_select, allow_cancel)
+    if type(options) ~= "table" or #options == 0 then
+      log_ui("ui_choice_empty_skipped", { prompt = prompt })
+      return
+    end
+    self.dialogue = nil
+    self.modal = nil
     self.choice = {
       prompt = prompt,
       options = options,
@@ -104,10 +143,13 @@ function retro_ui.new(items_image)
       on_select = on_select,
       allow_cancel = allow_cancel ~= false,
     }
+    log_ui("ui_open", { kind = "choice", options = #options, prompt = prompt })
   end
 
   --- Generalized Door selection modal (Door 1: pick 3, Door 2: pick 2 alongside report_card).
   function ui:open_door_modal(title, subtitle, required_count, candidate_ids, hand_st, on_confirm)
+    self.dialogue = nil
+    self.choice = nil
     self.modal = {
       kind = "door_select",
       title = title,
@@ -119,10 +161,13 @@ function retro_ui.new(items_image)
       cursor = 1,
       on_confirm = on_confirm,
     }
+    log_ui("ui_open", { kind = "modal:door_select", candidates = #(candidate_ids or {}), required = required_count })
   end
 
   --- Generalized Hand Squeeze / Manage modal (4/3 overload OR voluntarily laying down unlocked burdens).
   function ui:open_hand_modal(hand_st, title, subtitle, on_drop)
+    self.dialogue = nil
+    self.choice = nil
     self.modal = {
       kind = "hand_manage",
       title = title or "整理手心",
@@ -131,18 +176,25 @@ function retro_ui.new(items_image)
       cursor = 1,
       on_drop = on_drop,
     }
+    log_ui("ui_open", { kind = "modal:hand_manage", title = title })
   end
 
   function ui:open_pause_modal(entries, on_close)
+    self.dialogue = nil
+    self.choice = nil
     self.modal = {
       kind = "pause",
       entries = entries,
       cursor = 1,
       on_close = on_close,
     }
+    log_ui("ui_open", { kind = "modal:pause", entries = #(entries or {}) })
   end
 
   function ui:close_modal()
+    if self.modal then
+      log_ui("ui_close", { kind = "modal:" .. tostring(self.modal.kind), reason = "api" })
+    end
     self.modal = nil
   end
 
@@ -157,6 +209,10 @@ function retro_ui.new(items_image)
     if self.dialogue then
       local dlg = self.dialogue
       local page = dlg.pages[dlg.page_idx]
+      if not page then
+        self.dialogue = nil
+        return
+      end
       if dlg.shown_chars < page.total_chars then
         dlg.char_acc = dlg.char_acc + dt * 34
         local step = math.floor(dlg.char_acc)
@@ -165,11 +221,12 @@ function retro_ui.new(items_image)
           dlg.char_acc = dlg.char_acc - step
           dlg.shown_chars = math.min(page.total_chars, dlg.shown_chars + step)
           if sfx_fn and math.floor(dlg.shown_chars / 3) > math.floor(prev_chars / 3) then
-            sfx_fn("sfx_ui_move", 0.14, 0.84 + (dlg.shown_chars % 4) * 0.03)
+            sfx_fn("sfx_ui_move", 0.14, 0.84 + (dlg.shown_chars % 4) * 0.03, true)
           end
         end
       end
       if inp:was_pressed("confirm") or inp:was_pressed("cancel") then
+        local reason = inp:was_pressed("confirm") and "confirm" or "cancel"
         if dlg.shown_chars < page.total_chars then
           dlg.shown_chars = page.total_chars
         else
@@ -183,6 +240,7 @@ function retro_ui.new(items_image)
           else
             local cb = dlg.on_done
             self.dialogue = nil
+            log_ui("ui_close", { kind = "dialogue", reason = reason })
             if cb then
               cb()
             end
@@ -208,6 +266,7 @@ function retro_ui.new(items_image)
         local picked = ch.options[ch.idx]
         local cb = ch.on_select
         self.choice = nil
+        log_ui("ui_close", { kind = "choice", reason = "confirm", picked = picked and picked.id })
         if sfx_fn then
           sfx_fn("sfx_ui_confirm", 0.6)
         end
@@ -216,6 +275,7 @@ function retro_ui.new(items_image)
         end
       elseif inp:was_pressed("cancel") and ch.allow_cancel then
         self.choice = nil
+        log_ui("ui_close", { kind = "choice", reason = "cancel" })
         if sfx_fn then
           sfx_fn("sfx_ui_move", 0.4)
         end
@@ -246,6 +306,7 @@ function retro_ui.new(items_image)
           end
         elseif inp:was_pressed("cancel") then
           self.modal = nil
+          log_ui("ui_close", { kind = "modal:door_select", reason = "cancel" })
           if sfx_fn then
             sfx_fn("sfx_ui_move", 0.45)
           end
@@ -272,6 +333,7 @@ function retro_ui.new(items_image)
             end
             local cb = m.on_confirm
             self.modal = nil
+            log_ui("ui_close", { kind = "modal:door_select", reason = "confirm", count = #chosen })
             if sfx_fn then
               sfx_fn("sfx_door_open", 0.75)
             end
@@ -301,6 +363,7 @@ function retro_ui.new(items_image)
           end
         elseif inp:was_pressed("cancel") then
           self.modal = nil
+          log_ui("ui_close", { kind = "modal:hand_manage", reason = "cancel" })
           if sfx_fn then
             sfx_fn("sfx_ui_move", 0.4)
           end
@@ -315,6 +378,7 @@ function retro_ui.new(items_image)
           else
             local cb = m.on_drop
             self.modal = nil
+            log_ui("ui_close", { kind = "modal:hand_manage", reason = "confirm", drop_id = id })
             if sfx_fn then
               sfx_fn("sfx_sit", 0.75)
             end
@@ -347,6 +411,7 @@ function retro_ui.new(items_image)
         elseif inp:was_pressed("cancel") then
           local cb = m.on_close
           self.modal = nil
+          log_ui("ui_close", { kind = "modal:pause", reason = "cancel" })
           if sfx_fn then
             sfx_fn("sfx_ui_move", 0.45)
           end

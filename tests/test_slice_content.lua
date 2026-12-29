@@ -110,6 +110,49 @@ function TestSliceContent:testAll26MapsDoorsSpawnsAudioAndTextGuardrails()
       check_lines(npc.text, map_id .. ":" .. npc.id)
     end
 
+    for _, key in ipairs({ "bg_image", "fg_image" }) do
+      if m[key] then
+        local f = io.open(m[key], "rb")
+        lu.assertNotNil(f, "Missing room image: " .. m[key])
+        f:close()
+      end
+    end
+
+    local function has_walkable_neighbor(tx, ty)
+      local dirs = { { 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 } }
+      for _, d in ipairs(dirs) do
+        local nx, ny = tx + d[1], ty + d[2]
+        if nx >= 1 and nx <= m.w and ny >= 1 and ny <= m.h and not m.solid[ny][nx] then
+          local blocked = false
+          for _, p2 in ipairs(m.props or {}) do
+            if p2.solid and p2.x == nx and p2.y == ny then
+              blocked = true
+              break
+            end
+          end
+          if not blocked then
+            return true
+          end
+        end
+      end
+      return false
+    end
+
+    for _, it in ipairs(m.interact_tiles or {}) do
+      lu.assertTrue(
+        has_walkable_neighbor(it.x, it.y),
+        "Unreachable interact_tile in " .. map_id .. " at " .. it.x .. "," .. it.y
+      )
+    end
+    for _, p in ipairs(m.props or {}) do
+      if p.solid and (p.action or p.text or p.item_id) then
+        lu.assertTrue(
+          has_walkable_neighbor(p.x, p.y),
+          "Unreachable interactive prop in " .. map_id .. ":" .. p.id
+        )
+      end
+    end
+
     for _, key in ipairs({ "bgm", "ambient" }) do
       if m[key] then
         local path = "assets/audio/" .. m[key] .. ".wav"

@@ -123,7 +123,7 @@ function audio.new()
     end
   end
 
-  function st:play_sfx(id, gain, pitch)
+  function st:play_sfx(id, gain, pitch, reuse_base)
     if self.focus_paused then
       return
     end
@@ -131,7 +131,13 @@ function audio.new()
     if not base then
       return
     end
-    local src = safe_call(base.clone, base) or base
+    local src
+    if reuse_base then
+      src = base
+      safe_call(src.stop, src)
+    else
+      src = safe_call(base.clone, base) or base
+    end
     safe_call(src.setVolume, src, (gain or 0.75) * self.master_volume)
     if pitch then
       safe_call(src.setPitch, src, pitch)

@@ -66,8 +66,14 @@ local function install_mock_love()
           ["assets/tiles/tileset.png"] = { 256, 80 },
           ["assets/sprites/items.png"] = { 96, 48 },
           ["assets/sprites/npcs.png"] = { 80, 48 },
+          ["assets/rooms/apartment.png"] = { 224, 160 },
+          ["assets/rooms/apartment_fg.png"] = { 224, 160 },
+          ["assets/rooms/apartment_morning.png"] = { 224, 160 },
+          ["assets/rooms/apartment_morning_fg.png"] = { 224, 160 },
+          ["assets/rooms/childhood_bedroom.png"] = { 192, 160 },
+          ["assets/rooms/childhood_bedroom_fg.png"] = { 192, 160 },
         }
-        local d = dims[path] or { 48, 120 }
+        local d = dims[path] or { 72, 160 }
         return {
           getDimensions = function()
             return d[1], d[2]
@@ -97,6 +103,9 @@ local function install_mock_love()
       getDesktopDimensions = function()
         return 1920, 1080
       end,
+      getDPIScale = function()
+        return 1
+      end,
       setMode = function(w, h)
         win_w, win_h = w, h
         return true
@@ -110,8 +119,15 @@ local function install_mock_love()
       end,
     },
     keyboard = {
+      _text_input_calls = {},
       isDown = function()
         return false
+      end,
+      isScancodeDown = function()
+        return false
+      end,
+      setTextInput = function(enabled)
+        _G.love.keyboard._text_input_calls[#_G.love.keyboard._text_input_calls + 1] = enabled
       end,
     },
     joystick = {
@@ -125,6 +141,12 @@ local function install_mock_love()
       end,
     },
     filesystem = {
+      createDirectory = function()
+        return true
+      end,
+      getSaveDirectory = function()
+        return "/mock/save/project_mutsuki"
+      end,
       getInfo = function(name)
         if files[name] ~= nil then
           return { type = "file", size = #files[name] }
@@ -141,6 +163,10 @@ local function install_mock_love()
       end,
       write = function(name, data)
         files[name] = data
+        return true
+      end,
+      append = function(name, data)
+        files[name] = (files[name] or "") .. data
         return true
       end,
       remove = function(name)
@@ -350,11 +376,11 @@ function TestGameFlow:testFootAABBCollisionFacingHintsAndReversibleDrops()
   g:start_new_game(1)
 
   -- Apartment tile x=1 is solid wall [0..16). Foot AABB (half_w=4.5) must block before center hits wall.
-  lu.assertTrue(g:is_solid_at(19, 64))
-  lu.assertFalse(g:is_solid_at(24, 64))
+  lu.assertTrue(g:is_solid_at(19, 88))
+  lu.assertFalse(g:is_solid_at(24, 88))
 
   -- Walking directly into a wall must never clip into a solid position.
-  g.px, g.py = 24, 64
+  g.px, g.py = 24, 88
   for _ = 1, 30 do
     g:try_move(-1, 0, 2.0)
     lu.assertFalse(g:is_solid_at(g.px, g.py))
@@ -396,6 +422,74 @@ function TestGameFlow:testFootAABBCollisionFacingHintsAndReversibleDrops()
   g.ui.choice = nil
   lu.assertFalse(g.hs:has_item("phone"))
   lu.assertTrue(g.hs.flags.phone_muted_in_dream)
+
+  _G.love = nil
+end
+
+function TestGameFlow:testRuntimeLoggerScancodeIMEAndApartmentInteractions()
+  local mock = install_mock_love()
+  package.loaded["src.engine.game"] = nil
+  local game_mod = require("src.engine.game")
+  local g = game_mod.new({})
+  g:start_new_game(1)
+
+  -- Startup and focus regain explicitly disable OS textinput so Chinese IME cannot hijack Z/WASD.
+  lu.assertTrue(#mock.keyboard._text_input_calls >= 1)
+  lu.assertEquals(mock.keyboard._text_input_calls[1], false)
+  g:focus(false)
+  g:focus(true)
+  lu.assertEquals(mock.keyboard._text_input_calls[#mock.keyboard._text_input_calls], false)
+
+  -- Physical scancode "z" works even when IME/layout alters key to "unknown"; key repeats are ignored.
+  g.px = (5 - 1) * 16 + 8
+  g.py = (3 - 1) * 16 + 8
+  g.dir = "up" -- facing reachable window at (5,2)
+  lu.assertEquals(g:get_facing_hint(), "窗")
+  g:keypressed("unknown", "z", true) -- repeat ignored
+  g:update(0.05)
+  lu.assertFalse(g.ui:is_blocking())
+
+  g:keypressed("unknown", "z", false) -- real press triggers interaction!
+  g:update(0.05)
+  lu.assertTrue(g.ui:is_blocking())
+  lu.assertEquals(g.ui:get_blocking_kind(), "dialogue")
+
+  -- Dismissing dialogue with confirm must NOT re-trigger interaction on the same frame!
+  for _ = 1, 8 do
+    if g.ui:is_blocking() then
+      g:keypressed("unknown", "z", false)
+      g:update(0.05)
+    end
+  end
+  lu.assertFalse(g.ui:is_blocking())
+
+  -- Interacting with bed opens choice, and pressing Esc cleanly closes it without opening pause menu.
+  g.px = (4 - 1) * 16 + 8
+  g.py = (4 - 1) * 16 + 8
+  g.dir = "left" -- facing bed_br at (3,4)
+  g:keypressed("z", "z", false)
+  g:update(0.05)
+  lu.assertEquals(g.ui:get_blocking_kind(), "choice")
+  g:keypressed("escape", "escape", false)
+  g:update(0.05)
+  lu.assertFalse(g.ui:is_blocking())
+
+  -- Runtime log captured boot, map load, interact hits, UI open/close, and writes crash reports cleanly.
+  local log_text = mock._files["logs/mutsuki_latest.log"] or ""
+  lu.assertStrContains(log_text, "boot")
+  lu.assertStrContains(log_text, "load_map")
+  lu.assertStrContains(log_text, "interact")
+  lu.assertStrContains(log_text, "ui_open")
+  lu.assertStrContains(log_text, "ui_close")
+
+  local crash_path = g.log:record_crash("synthetic_test_err", "stack traceback:\n\ttest:1")
+  lu.assertEquals(crash_path, "logs/mutsuki_crash.log")
+  lu.assertStrContains(mock._files["logs/mutsuki_crash.log"] or "", "synthetic_test_err")
+
+  -- Starting a second logger rotates latest -> prev cleanly.
+  local logger_mod = require("src.core.logger")
+  local _ = logger_mod.new(mock.filesystem)
+  lu.assertStrContains(mock._files["logs/mutsuki_prev.log"] or "", "interact")
 
   _G.love = nil
 end

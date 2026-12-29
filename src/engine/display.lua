@@ -67,10 +67,18 @@ function display.new()
     })
   end
 
-  local world_canvas = love.graphics.newCanvas(display_math.WORLD_W, display_math.WORLD_H)
+  local function new_pixel_canvas(w, h)
+    local ok, c = pcall(love.graphics.newCanvas, w, h, { dpiscale = 1 })
+    if ok and c then
+      return c
+    end
+    return love.graphics.newCanvas(w, h)
+  end
+
+  local world_canvas = new_pixel_canvas(display_math.WORLD_W, display_math.WORLD_H)
   world_canvas:setFilter("nearest", "nearest")
 
-  local ui_canvas = love.graphics.newCanvas(display_math.UI_W, display_math.UI_H)
+  local ui_canvas = new_pixel_canvas(display_math.UI_W, display_math.UI_H)
   ui_canvas:setFilter("nearest", "nearest")
 
   local ok_sharp, sharp_shader = pcall(love.graphics.newShader, SHARP_BILINEAR_GLSL)

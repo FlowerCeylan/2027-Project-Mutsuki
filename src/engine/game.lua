@@ -9,6 +9,7 @@ local retro_ui_mod = require("src.ui.retro_ui")
 local save_store_mod = require("src.core.save_store")
 local hand_state_mod = require("src.core.hand_state")
 local display_math = require("src.core.display_math")
+local logger_mod = require("src.core.logger")
 local items_data = require("src.content.mutsuki.items")
 local reality_data = require("src.content.mutsuki.reality")
 local maps_data = require("src.content.mutsuki.maps")
@@ -69,7 +70,11 @@ local function make_tile_quads(img)
   return quads
 end
 
-function game.new(args)
+function game.new(args, shared_log)
+  local log = shared_log or logger_mod.new(love.filesystem)
+  if love.keyboard and love.keyboard.setTextInput then
+    pcall(love.keyboard.setTextInput, false)
+  end
   local disp = display_mod.new()
   local inp = input_mod.new()
   local aud = audio_mod.new()
@@ -84,7 +89,7 @@ function game.new(args)
     adult = love.graphics.newImage("assets/sprites/mutsuki_adult.png"),
   }
 
-  local ui = retro_ui_mod.new(items_img)
+  local ui = retro_ui_mod.new(items_img, log)
   local hs = hand_state_mod.new(items_data.CATALOG)
 
   local headless_verify = false
@@ -94,7 +99,32 @@ function game.new(args)
     end
   end
 
+  local love_ver = "mock"
+  if love.getVersion then
+    local ok_v, maj, min, rev = pcall(love.getVersion)
+    if ok_v and maj then
+      love_ver = string.format("%s.%s.%s", tostring(maj), tostring(min), tostring(rev))
+    end
+  end
+  local os_name = (love.system and love.system.getOS and love.system.getOS()) or "unknown"
+  local ww, wh = love.graphics.getDimensions()
+  local dpi = (love.window and love.window.getDPIScale and love.window.getDPIScale()) or 1
+  log:info("boot", {
+    love = love_ver,
+    os = os_name,
+    win = tostring(ww) .. "x" .. tostring(wh),
+    dpi = dpi,
+    lens_shader = disp.lens_shader ~= nil,
+    sharp_shader = disp.sharp_shader ~= nil,
+    headless = headless_verify,
+  })
+
+  local mc_w, mc_h = mutsuki_imgs.adult:getDimensions()
+  local sprite_cw = math.floor(mc_w / 3)
+  local sprite_ch = math.floor(mc_h / 5)
+
   local g = {
+    log = log,
     disp = disp,
     inp = inp,
     aud = aud,
@@ -108,7 +138,9 @@ function game.new(args)
     npcs_img = npcs_img,
     npc_quads = slice_quads(npcs_img, 16, 24),
     mutsuki_imgs = mutsuki_imgs,
-    mutsuki_quads = slice_quads(mutsuki_imgs.child, 16, 24),
+    mutsuki_cw = sprite_cw,
+    mutsuki_ch = sprite_ch,
+    mutsuki_quads = slice_quads(mutsuki_imgs.child, sprite_cw, sprite_ch),
 
     screen = "advisory", -- "advisory" | "title" | "play" | "ending_card"
     title_cursor = 1,
@@ -280,6 +312,15 @@ function game.new(args)
       end
     end
     self:save_suspend_now()
+    if self.log then
+      self.log:info("load_map", {
+        map = m.id,
+        realm = m.realm,
+        night = self.hs.night,
+        act = self.hs.act,
+        spawn = tostring(sx) .. "," .. tostring(sy),
+      })
+    end
   end
 
   function g:fade_to(on_mid)
@@ -935,6 +976,20 @@ function game.new(args)
     local fx, fy = self:facing_tile()
     local active_lens = self.hs:get_active_lens()
 
+    local function log_hit(kind, target_id)
+      if self.log then
+        self.log:info("interact", {
+          map = m and m.id or "none",
+          pos = tostring(cx) .. "," .. tostring(cy),
+          dir = self.dir,
+          face = tostring(fx) .. "," .. tostring(fy),
+          hit = kind .. ":" .. tostring(target_id),
+          ui = self.ui:get_blocking_kind(),
+          transition = self.transition ~= nil,
+        })
+      end
+    end
+
     for _, p in ipairs(m.props or {}) do
       local match = (p.x == fx and p.y == fy) or (not p.solid and p.x == cx and p.y == cy)
       if match and p.reveal_tag and active_lens.reveal_tag ~= p.reveal_tag then
@@ -954,6 +1009,7 @@ function game.new(args)
                   "捡起了「" .. form.name .. "」。",
                   form.desc,
                 })
+                log_hit("pickup_act1", p.item_id)
                 return
               end
             end
@@ -975,14 +1031,17 @@ function game.new(args)
                   )
                 end
               end)
+              log_hit("pickup_act2", p.item_id)
               return
             end
           end
         elseif p.action then
           self:handle_action(p.action)
+          log_hit("prop_action", p.id .. "/" .. p.action)
           return
         elseif p.text then
           self.ui:open_dialogue(p.text)
+          log_hit("prop_text", p.id)
           return
         end
       end
@@ -994,6 +1053,7 @@ function game.new(args)
         self:fade_to(function()
           self:load_map(rd.target_map)
         end)
+        log_hit("ruin_door", rd.target_map)
         return
       end
     end
@@ -1005,6 +1065,7 @@ function game.new(args)
           self.ui:open_dialogue({
             "门后很安静，今夜还推不开。",
           })
+          log_hit("door_locked", d.target_map)
           return
         end
         if d.requires_not_overloaded and not self.hs:can_pass_doors() then
@@ -1012,15 +1073,18 @@ function game.new(args)
           self.ui:open_dialogue({ "手里抓得太满了，腾不出手推开门。" }, function()
             self:open_hand_manage_prompt("手心满了", "必须先放下一件可以放下的东西。")
           end)
+          log_hit("door_overloaded", d.target_map or d.action)
           return
         elseif d.action then
           self:handle_action(d.action)
+          log_hit("door_action", d.action)
           return
         elseif d.target_map then
           self.aud:play_sfx("sfx_door_open", 0.65)
           self:fade_to(function()
             self:load_map(d.target_map, d.target_x, d.target_y)
           end)
+          log_hit("door", d.target_map)
           return
         end
       end
@@ -1033,6 +1097,7 @@ function game.new(args)
         elseif it.text then
           self.ui:open_dialogue(it.text)
         end
+        log_hit("interact_tile", it.action or it.label or "tile")
         return
       end
     end
@@ -1041,12 +1106,15 @@ function game.new(args)
     if npc then
       if npc.action then
         self:handle_action(npc.action)
+        log_hit("npc_action", npc.id)
         return
       elseif npc.text then
         self.ui:open_dialogue(npc.text)
+        log_hit("npc_text", npc.id)
         return
       end
     end
+    log_hit("miss", "none")
   end
 
   function g:pinch_to_wake()
@@ -1263,7 +1331,11 @@ function game.new(args)
     end
 
     if self.inp:was_pressed("cancel") then
-      self:open_pause_menu()
+      if self.hs.is_burying_face then
+        self.hs:set_burying_face(false)
+      else
+        self:open_pause_menu()
+      end
       return
     end
 
@@ -1475,8 +1547,8 @@ function game.new(args)
       end
     elseif self.screen == "play" then
       local ui_was_blocking = self.ui:is_blocking()
-      self.ui:update(clamped_dt, self.inp, function(sfx_id, vol, pitch)
-        self.aud:play_sfx(sfx_id, vol, pitch)
+      self.ui:update(clamped_dt, self.inp, function(sfx_id, vol, pitch, reuse_base)
+        self.aud:play_sfx(sfx_id, vol, pitch, reuse_base)
       end)
       if ui_was_blocking then
         self.inp:begin_frame()
@@ -1496,6 +1568,25 @@ function game.new(args)
 
   local function sort_draw_items(a, b)
     return a.y < b.y
+  end
+
+  local room_img_cache = {}
+  local function get_room_image(path)
+    if not path then
+      return nil
+    end
+    if room_img_cache[path] ~= nil then
+      return room_img_cache[path] or nil
+    end
+    if love.filesystem.getInfo(path) then
+      local ok, img = pcall(love.graphics.newImage, path)
+      if ok and img then
+        room_img_cache[path] = img
+        return img
+      end
+    end
+    room_img_cache[path] = false
+    return nil
   end
 
   function g:draw_world()
@@ -1520,16 +1611,22 @@ function game.new(args)
     love.graphics.push()
     love.graphics.translate(-cam_x, -cam_y)
 
-    -- 1. Base tile map
-    for ty = 1, m.h do
-      for tx = 1, m.w do
-        local tid = m.tiles[ty][tx]
-        if m.id == "subway_loop" and self.hs.flags.subway_lights_dimmed and tid == 57 then
-          tid = 58
-        end
-        local q = self.tile_quads[tid]
-        if q then
-          love.graphics.draw(self.tileset_img, q, (tx - 1) * TILE, (ty - 1) * TILE)
+    -- 1. Base room art (handcrafted room backdrop if present, otherwise tile map)
+    local bg_img = get_room_image(m.bg_image)
+    if bg_img then
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(bg_img, 0, 0)
+    else
+      for ty = 1, m.h do
+        for tx = 1, m.w do
+          local tid = m.tiles[ty][tx]
+          if m.id == "subway_loop" and self.hs.flags.subway_lights_dimmed and tid == 57 then
+            tid = 58
+          end
+          local q = self.tile_quads[tid]
+          if q then
+            love.graphics.draw(self.tileset_img, q, (tx - 1) * TILE, (ty - 1) * TILE)
+          end
         end
       end
     end
@@ -1545,6 +1642,9 @@ function game.new(args)
     for _, p in ipairs(m.props or {}) do
       local visible = true
       if p.reveal_tag and active_lens.reveal_tag ~= p.reveal_tag then
+        visible = false
+      end
+      if bg_img and not p.item_id and not p.reveal_tag and not p.blank_tile and not p.always_draw then
         visible = false
       end
       if visible then
@@ -1640,8 +1740,14 @@ function game.new(args)
           col = 0
         end
       end
-      local draw_x = self.hs.is_burying_face and (1 * TILE) or math.floor(self.px - 8)
-      local draw_y = self.hs.is_burying_face and (1 * TILE + 2) or math.floor(self.py - 20)
+      local cw = self.mutsuki_cw or 16
+      local ch = self.mutsuki_ch or 24
+      local half_w = math.floor(cw / 2)
+      local foot_off = ch - 4
+      local pillow_x = m.pillow_pos and m.pillow_pos.x or (1 * TILE + 8 - half_w)
+      local pillow_y = m.pillow_pos and m.pillow_pos.y or (2 * TILE + 6 - ch)
+      local draw_x = self.hs.is_burying_face and pillow_x or math.floor(self.px - half_w)
+      local draw_y = self.hs.is_burying_face and pillow_y or math.floor(self.py - foot_off)
       n = n + 1
       dlist[n] = {
         y = self.py,
@@ -1661,8 +1767,12 @@ function game.new(args)
       love.graphics.draw(item.img, item.quad, item.x, item.dy)
     end
 
-    -- 5. Subtle ambient light pools (desk lamp warmth & Jan 1 dawn sunbeam)
-    if m.id == "apartment" or m.id == "adolescent_bedroom" then
+    -- 5. Optional foreground lighting overlay or subtle ambient light pools
+    local fg_img = get_room_image(m.fg_image)
+    if fg_img then
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(fg_img, 0, 0)
+    elseif m.id == "apartment" or m.id == "adolescent_bedroom" then
       love.graphics.setColor(0.95, 0.84, 0.56, 0.08)
       love.graphics.rectangle("fill", 7 * TILE - 4, 1 * TILE + 4, 24, 24)
     elseif m.id == "apartment_morning" then
@@ -1751,28 +1861,42 @@ function game.new(args)
     self.disp:present()
   end
 
-  function g:keypressed(key)
-    self.inp:keypressed(key)
+  function g:keypressed(key, scancode, isrepeat)
+    self.inp:keypressed(key, scancode, isrepeat)
   end
 
   function g:gamepadpressed(button)
     self.inp:gamepadpressed(button)
   end
 
-  function g:resize()
+  function g:resize(w, h)
     self.disp:resize()
+    if self.log then
+      self.log:info("resize", { size = tostring(w or "?") .. "x" .. tostring(h or "?") })
+    end
   end
 
   function g:focus(has_focus)
     self.focus_paused = not has_focus
     self.aud:set_focus_paused(not has_focus)
-    if not has_focus then
+    if has_focus then
+      if love.keyboard and love.keyboard.setTextInput then
+        pcall(love.keyboard.setTextInput, false)
+      end
+    else
+      self.inp:begin_frame()
       self:save_suspend_now()
+    end
+    if self.log then
+      self.log:info("focus", { has_focus = has_focus == true, ui = self.ui:get_blocking_kind() })
     end
   end
 
   function g:quit()
     self:save_suspend_now()
+    if self.log then
+      self.log:info("quit", { map = self.map and self.map.id or "none", screen = self.screen })
+    end
     return false
   end
 

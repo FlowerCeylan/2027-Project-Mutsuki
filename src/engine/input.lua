@@ -38,16 +38,21 @@ function input.new()
     self.pressed = {}
   end
 
-  function st:keypressed(key)
+  function st:keypressed(key, scancode, isrepeat)
+    if isrepeat then
+      return
+    end
+    local k = key or ""
+    local sc = scancode or ""
     -- Alt+Enter or F4 triggers desktop fullscreen cleanly.
-    if key == "f4" or ((key == "return" or key == "kpenter")
+    if k == "f4" or sc == "f4" or ((k == "return" or k == "kpenter" or sc == "return" or sc == "kpenter")
         and (love.keyboard.isDown("lalt") or love.keyboard.isDown("ralt"))) then
       self.pressed.fullscreen = true
       return
     end
     for action, keys in pairs(KEY_MAP) do
       for i = 1, #keys do
-        if keys[i] == key then
+        if keys[i] == k or keys[i] == sc then
           self.pressed[action] = true
         end
       end
@@ -73,8 +78,12 @@ function input.new()
   function st:is_down(action)
     local keys = KEY_MAP[action]
     if keys then
+      local has_sc = love.keyboard and love.keyboard.isScancodeDown ~= nil
       for i = 1, #keys do
         if love.keyboard.isDown(keys[i]) then
+          return true
+        end
+        if has_sc and love.keyboard.isScancodeDown(keys[i]) then
           return true
         end
       end
