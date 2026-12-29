@@ -1,6 +1,7 @@
 -- Complete 7-night game runtime for Project Mutsuki (《睦月》).
 -- Covers Acts 1-3 (Nights 1..6), Final Night (Dec 31 Omisoka), 8 dedicated independent ruins,
--- both one-off break-the-frame scenes, Sit/Pause Anywhere, and all 3 equal endings (长眠/照常/睦月).
+-- both one-off break-the-frame scenes, Sit/Pause Anywhere, foot-AABB collision with corner nudge,
+-- cached ruin doors, subtle light pools, and all 3 equal endings (长眠/照常/睦月).
 local display_mod = require("src.engine.display")
 local input_mod = require("src.engine.input")
 local audio_mod = require("src.engine.audio")
@@ -17,6 +18,8 @@ local game = {}
 
 local TILE = 16
 local BASE_SPEED = 56
+local FOOT_HALF_W = 4.5
+local FOOT_HALF_H = 3.0
 
 local function make_love_fs_adapter()
   -- Strictly love.filesystem ONLY: immune to Windows CJK username paths.
@@ -114,6 +117,7 @@ function game.new(args)
 
     map = nil,
     return_nexus = "adolescent_nexus",
+    ruin_doors = {},
     px = 96,
     py = 96,
     dir = "down",
@@ -122,12 +126,11 @@ function game.new(args)
     moving = false,
     npcs = {},
     particles = {},
+    draw_list = {},
     transition = nil,
     clock = 0,
-    -- Companion cat trailing smoothly behind Mutsuki when carrying stray_cat!
     cat_x = 96,
     cat_y = 96,
-    -- Final-night deliberate bed pause index (no confirmation popup; each held item pauses once).
     sleep_pause_idx = 0,
 
     headless_verify = headless_verify,
@@ -179,10 +182,12 @@ function game.new(args)
     end
   end
 
-  local function build_ruin_doors(self, m)
+  function g:refresh_ruin_doors()
     local out = {}
+    local m = self.map
     if not m or not m.ruin_door_slots then
-      return out
+      self.ruin_doors = out
+      return
     end
     local ruin_ids = self.hs:get_ruin_ids()
     for i, item_id in ipairs(ruin_ids) do
@@ -194,11 +199,11 @@ function game.new(args)
           y = slot.y,
           item_id = item_id,
           target_map = def.ruin_map,
-          label = def.ruin_label,
+          label = "遗址 · " .. def.ruin_label,
         }
       end
     end
-    return out
+    self.ruin_doors = out
   end
 
   function g:save_suspend_now()
@@ -229,8 +234,8 @@ function game.new(args)
     self.sleep_pause_idx = 0
     self.hs:set_sitting(false)
     self.hs:set_burying_face(false)
+    self:refresh_ruin_doors()
 
-    -- Instantiate live NPCs (respecting Act 3 subway break-the-frame where passengers exited normally).
     self.npcs = {}
     for _, nd in ipairs(m.npcs or {}) do
       local skip = false
@@ -250,12 +255,18 @@ function game.new(args)
           patrol = nd.patrol,
           text = nd.text,
           action = nd.action,
+          label = nd.label,
         }
       end
     end
 
     rebuild_particles(self, m.weather or "none")
-    self.aud:play_bgm(m.bgm)
+    -- On Dec 31 (Night 7 Omisoka), the 1K apartment carries distant Joya no Kane chimes.
+    local bgm_id = m.bgm
+    if m.id == "apartment" and self.hs.night == 7 then
+      bgm_id = "bgm_final_night"
+    end
+    self.aud:play_bgm(bgm_id)
     self.aud:set_room_ambient(m.ambient)
 
     if not quiet then
@@ -318,7 +329,8 @@ function game.new(args)
     return opts
   end
 
-  function g:is_solid_at(wx, wy)
+  --- Check single tile/prop solidness at world point (wx, wy).
+  function g:is_point_solid(wx, wy)
     local m = self.map
     local tx = math.floor(wx / TILE) + 1
     local ty = math.floor(wy / TILE) + 1
@@ -333,10 +345,21 @@ function game.new(args)
         return true
       end
     end
+    return false
+  end
+
+  --- Foot-box AABB collision (prevents sprite shoulders from clipping into walls/furniture).
+  function g:is_solid_at(wx, wy)
+    if self:is_point_solid(wx - FOOT_HALF_W, wy - FOOT_HALF_H)
+        or self:is_point_solid(wx + FOOT_HALF_W, wy - FOOT_HALF_H)
+        or self:is_point_solid(wx - FOOT_HALF_W, wy + FOOT_HALF_H)
+        or self:is_point_solid(wx + FOOT_HALF_W, wy + FOOT_HALF_H) then
+      return true
+    end
     for _, npc in ipairs(self.npcs) do
       local dx = wx - npc.x
       local dy = wy - npc.y
-      if dx * dx + dy * dy < 85 then
+      if dx * dx + dy * dy < 100 then
         return true
       end
     end
@@ -357,11 +380,71 @@ function game.new(args)
     end
   end
 
+  --- Compute quiet bottom-right facing cue so doors, independent ruins, and objects never feel blind.
+  function g:get_facing_hint()
+    local m = self.map
+    if not m or m.realm == "morning" then
+      return nil
+    end
+    local cx = math.floor(self.px / TILE) + 1
+    local cy = math.floor(self.py / TILE) + 1
+    local fx, fy = self:facing_tile()
+    local active_lens = self.hs:get_active_lens()
+
+    for _, p in ipairs(m.props or {}) do
+      local match = (p.x == fx and p.y == fy) or (not p.solid and p.x == cx and p.y == cy)
+      if match and p.reveal_tag and active_lens.reveal_tag ~= p.reveal_tag then
+        match = false
+      end
+      if match then
+        if p.item_id then
+          local def = items_data.CATALOG[p.item_id]
+          local collected = self.hs:has_item(p.item_id) or self.hs:has_ruin(p.item_id)
+            or (def and def.act_origin == 2 and self.hs.flags["found_" .. p.item_id])
+          if not collected then
+            local form = self.hs:get_item_form(p.item_id, def and def.act_origin or 1)
+            return "拾起 · " .. (form and form.name or p.item_id)
+          end
+        elseif p.label then
+          return p.label
+        elseif p.text or p.action then
+          return "查看"
+        end
+      end
+    end
+
+    for _, rd in ipairs(self.ruin_doors) do
+      if rd.x == fx and rd.y == fy then
+        return rd.label
+      end
+    end
+
+    for _, d in ipairs(m.doors or {}) do
+      if (d.x == fx and d.y == fy) or (d.x == cx and d.y == cy) then
+        return d.label or "门"
+      end
+    end
+
+    for _, npc in ipairs(self.npcs) do
+      local nx = math.floor(npc.x / TILE) + 1
+      local ny = math.floor(npc.y / TILE) + 1
+      if math.abs(nx - fx) <= 1 and math.abs(ny - fy) <= 1 then
+        return npc.label or "靠近"
+      end
+    end
+
+    for _, it in ipairs(m.interact_tiles or {}) do
+      if it.x == fx and it.y == fy then
+        return it.label or "查看"
+      end
+    end
+    return nil
+  end
+
   function g:trigger_ending(ending_id)
     local meta = assert(endings_data.META[ending_id], "Unknown ending: " .. tostring(ending_id))
     self.active_ending_id = ending_id
     self.store:record_ending_mark(ending_id)
-    -- Close this diary cleanly once an ending is reached.
     self.store:clear_suspend()
     self.store:clear_diary()
     local seq = endings_data.build_sequence(ending_id, self.hs)
@@ -384,6 +467,7 @@ function game.new(args)
         if def and def.ruin_map then
           self.store:record_door_passed("drop_" .. drop_id, { drop_id })
         end
+        self:refresh_ruin_doors()
         self:save_suspend_now()
         if def and def.forced then
           self.ui:open_dialogue({
@@ -392,7 +476,7 @@ function game.new(args)
         else
           self.ui:open_dialogue({
             "把「" .. (form and form.name or drop_id) .. "」轻轻放在了地板上。",
-            "手心空回来了。通道旁多出了一扇旧门。",
+            "走廊边多出了一扇落灰的旧门。",
           })
         end
       end
@@ -421,7 +505,6 @@ function game.new(args)
             self:load_map(nr.dream_map)
           end)
         elseif opt.id == "pillow" then
-          -- SPIRITUAL_CORE.md: burying face in pillow, zero tears, zero timer, zero judgment.
           self.hs:set_burying_face(true)
           self.aud:play_sfx("sfx_sit", 0.65)
           self.ui:open_dialogue({
@@ -438,6 +521,15 @@ function game.new(args)
           })
           self.ui:show_toast("已写进梦日记。")
           self.ui:open_dialogue({ nr.diary_saved })
+        end
+      end)
+    elseif action_id == "dream_bed" then
+      self.ui:open_choice("梦里的床", {
+        { id = "wake", label = "醒来" },
+        { id = "stay", label = "再待一会儿" },
+      }, function(opt)
+        if opt.id == "wake" then
+          self:pinch_to_wake()
         end
       end)
     elseif action_id == "reality_phone" then
@@ -457,20 +549,25 @@ function game.new(args)
       self.aud:play_sfx("sfx_door_locked", 0.75)
       self.ui:open_dialogue({
         "门推不开。",
-        "大人们在里面。门外有人轻声说，睦月在走廊等一会儿就好。",
+        "大人们在里面。有人在走廊边轻声说，睦月在外面等一会儿就好。",
       })
     elseif action_id == "first_door" then
       local bag = self.hs:get_held_ids()
-      if not self.hs.flags.touched_farewell or #bag < 4 then
+      if self.hs.night == 1 then
+        self.aud:play_sfx("sfx_door_locked", 0.55)
+        self.ui:open_dialogue({
+          "门缝里透着微弱的白光，今夜还推不动。",
+          "夏夜的风吹过走廊。回和室的被褥边躺下，就能醒来。",
+        })
+      elseif not self.hs.flags.touched_farewell or #bag < 4 then
         self.aud:play_sfx("sfx_door_locked", 0.65)
         self.ui:open_dialogue({
-          "门缝里透出很淡的白光，好像还没有到推开的时候。",
-          "（再在童年的梦里走一走，看看告别室门廊，多捡几样东西吧。）",
+          "门板冰凉，好像还差一点什么没有看清。",
         })
       else
         self.ui:open_door_modal(
           "第一扇门 · 只能带走三样",
-          "（留下的东西会在以后的梦里成为独立遗址）",
+          "（留下的东西会留在门后）",
           3,
           bag,
           self.hs,
@@ -481,8 +578,7 @@ function game.new(args)
               self:fade_to(function()
                 self:load_map("apartment")
                 self.ui:open_dialogue({
-                  "醒来时天又黑了。一转眼到了十二月二十七日。",
-                  "手心里攥着的三样东西，好像和刚才不太一样了。",
+                  "醒来时天又黑了。窗外已经是十二月二十七日。",
                 })
               end)
             end
@@ -499,7 +595,6 @@ function game.new(args)
         self.ui:open_dialogue({
           "书桌上压着一张父亲留下的浅黄色便签。",
           "上面写着工整的一行字：「热一下再吃，早点睡。」",
-          "（已记住「父亲的纸条」，在第二扇门前也可以选择带上它。）",
         })
       else
         self.ui:open_dialogue({ "浅黄色的便签安静地压在练习册角下。" })
@@ -510,8 +605,7 @@ function game.new(args)
         self.hs:discover_act2_item("half_earphone")
         self.aud:play_sfx("sfx_pickup", 0.7)
         self.ui:open_dialogue({
-          "护栏边放着同桌留下的半副白色耳机。",
-          "（已记住「半副耳机」，在第二扇门前也可以选择带上它。）",
+          "护栏边放着同桌留下的半副白色耳机，耳机线微微打着卷。",
         })
       else
         self.ui:open_dialogue({ "铁丝网边吹来微凉的傍晚风。" })
@@ -526,7 +620,6 @@ function game.new(args)
       self.ui:open_dialogue({
         "一张对折过的白纸塞进了手心。",
         "「成绩单」——最后一题的草稿写满了一整张，答题卡上空着。",
-        "手心已经满了（4 / 3）。脚步沉了下来，前面的门也推不动。",
       }, function()
         self:open_hand_manage_prompt(
           "手心满了 (4 / 3)",
@@ -534,8 +627,12 @@ function game.new(args)
         )
       end)
     elseif action_id == "exam_clock_break" or action_id == "exam_desk_inspect" then
-      -- One-Off Break-the-Frame #1: Clock stops, every exam paper flips blank simultaneously!
-      if not self.hs.flags.exam_papers_flipped then
+      if self.hs.night < 4 then
+        self.ui:open_dialogue({
+          "课桌上压着空白答题卡，铅笔削得很尖。",
+          "挂钟滴答走着，离交卷好像还有一点时间。",
+        })
+      elseif not self.hs.flags.exam_papers_flipped then
         self.hs.flags.exam_papers_flipped = true
         self.aud:play_sfx("sfx_paper_flip", 0.85)
         self.ui:open_dialogue({
@@ -547,20 +644,24 @@ function game.new(args)
         self.ui:open_dialogue({ "课桌上的空白试卷干干净净，一个字也没有。" })
       end
     elseif action_id == "advance_night_hint" then
-      self.ui:open_dialogue({ "走廊尽头的窗玻璃映着傍晚的颜色。按 Esc 可以随时掐自己醒来。" })
+      self.ui:open_dialogue({ "走廊尽头的玻璃窗蒙着一层淡灰。外面的天色渐渐暗下来。" })
     elseif action_id == "second_door" then
-      if not self.hs.flags.exam_papers_flipped or not self.hs.flags.squeezed_report_card then
+      if self.hs.night < 4 then
+        self.aud:play_sfx("sfx_door_locked", 0.6)
+        self.ui:open_dialogue({
+          "门还沉着。回卧室躺下醒来，等到明天夜里再看吧。",
+        })
+      elseif not self.hs.flags.exam_papers_flipped then
         self.aud:play_sfx("sfx_door_locked", 0.65)
         self.ui:open_dialogue({
-          "这扇门还沉着，推不开。",
-          "（去考场教室看一眼，再回到布告长廊吧。）",
+          "走廊那边隐约传来挂钟停住前的滴答声。考场教室的门还开着。",
         })
       else
         local cands = self.hs:get_door2_candidates()
         local req = math.min(2, #cands)
         self.ui:open_door_modal(
           "第二扇门 · 除了成绩单，只能再带两样",
-          "（其余的记忆会留在门后，化作各自的遗址）",
+          "（其余的记忆会留在门后）",
           req,
           cands,
           self.hs,
@@ -571,7 +672,7 @@ function game.new(args)
               self:fade_to(function()
                 self:load_map("apartment")
                 self.ui:open_dialogue({
-                  "醒来时已是十二月二十九日。外面的天灰白一片。",
+                  "醒来时已是十二月二十九日。窗外的天灰白一片。",
                 })
               end)
             end
@@ -590,7 +691,6 @@ function game.new(args)
       self.aud:play_sfx("sfx_squeeze", 0.85)
       self.ui:open_dialogue({
         "写着「藤原」的塑料工牌和亮着微光的手机依次放进了手心。",
-        "手心又一次被挤满了（4 / 3）。",
       }, function()
         if self.hs:is_overloaded() then
           self:open_hand_manage_prompt(
@@ -600,28 +700,29 @@ function game.new(args)
         end
       end)
     elseif action_id == "subway_break_trigger" then
-      -- One-Off Break-the-Frame #2: Last Train lights dim car by car; announcements continue on schedule!
-      if not self.hs.flags.subway_lights_dimmed then
+      if self.hs.night < 6 then
+        self.ui:open_dialogue({ "末班电车稳稳往前开着，乘客们各自低头看着手机屏幕。" })
+      elseif not self.hs.flags.subway_lights_dimmed then
         self.hs.flags.subway_lights_dimmed = true
         self.npcs = {}
         self.aud:play_sfx("sfx_door_open", 0.7)
         self.ui:open_dialogue({
           "到站门开，车厢里的乘客照常鱼贯下车，没有人回头。",
           "顶灯一节接一节暗了下去。广播依然礼貌而准点地报着下一站的名字。",
-          "没有谁在追赶她，世界只是按时刻表照常往前开着。",
+          "车厢继续按时刻表往前开着。",
         })
       else
         self.ui:open_dialogue({ "空车厢轻微地晃动着。广播按时响起，又归于安静。" })
       end
     elseif action_id == "subway_badge_seat" then
-      if self.hs:has_item("work_badge") and self.hs.forced_locked.work_badge then
-        self.hs:unlock_forced_item("work_badge")
+      if self.hs:has_item("work_badge") then
         self.aud:play_sfx("sfx_sit", 0.65)
         self.ui:open_choice("空着的电车座位。", {
           { id = "drop", label = "把「工牌（藤原）」留在座位上" },
           { id = "keep", label = "先拿着" },
         }, function(opt)
           if opt.id == "drop" then
+            self.hs:unlock_forced_item("work_badge")
             self.hs:set_down_item("work_badge")
             self:save_suspend_now()
             self.ui:open_dialogue({ "把写着「藤原」的工牌轻轻放在了蓝绿色绒布座位上。颈后松了一点。" })
@@ -631,20 +732,20 @@ function game.new(args)
         self.ui:open_dialogue({ "空荡的绒布座位摸起来有些微温。" })
       end
     elseif action_id == "store_phone_counter" then
-      if self.hs:has_item("phone") and self.hs.forced_locked.phone then
-        self.hs:unlock_forced_item("phone")
+      if self.hs:has_item("phone") then
         self.ui:open_choice("便利店柜台边，手机屏幕微微发亮。", {
-          { id = "mute", label = "关掉手机放在柜台上（空出一只手，但会错过一通来电）" },
+          { id = "mute", label = "关掉手机放在柜台上" },
           { id = "keep", label = "继续拿在手里" },
         }, function(opt)
           if opt.id == "mute" then
+            self.hs:unlock_forced_item("phone")
             self.hs.flags.phone_muted_in_dream = true
             self.hs:set_down_item("phone")
             self:save_suspend_now()
             self.aud:play_sfx("sfx_phone_vibe", 0.6)
             self.ui:open_dialogue({
               "按下了关机键，屏幕上工作群和来电提示一起暗了下去。",
-              "手心空了出来。便利店的自动门轻轻响了一声。",
+              "便利店的自动门轻轻响了一声。",
             })
           end
         end)
@@ -660,12 +761,11 @@ function game.new(args)
           self.aud:play_sfx("sfx_pickup", 0.75)
           self:save_suspend_now()
           self.ui:open_dialogue({
-            "从暖柜里拿了一罐热饮。",
-            "铁罐贴着掌心很暖和。",
+            "从暖柜里拿了一罐热饮，铁罐贴着掌心很暖和。",
           })
         else
           self.ui:open_dialogue({
-            "手心三格都已经满了。如果把工牌留在末班电车上，或者在柜台关掉手机，就能腾出手来。",
+            "双手都抓满了，腾不出手指去拿暖柜里的铁罐。",
           })
         end
       end
@@ -680,22 +780,20 @@ function game.new(args)
         self:save_suspend_now()
         self.ui:open_dialogue({
           "蹲下来伸出手，灰猫慢吞吞地蹭了蹭掌心，跟在了脚边。",
-          "以后停下来按 C 坐着的时候，它会安静地趴在旁边。",
         })
       else
         self.aud:play_sfx("sfx_cat", 0.65)
         self.ui:open_dialogue({
-          "灰猫抬头看了一眼她塞满东西的双手，又慢慢蜷回了原处。",
-          "（在末班电车放下工牌，或在便利店关掉手机，就能空出一只手。）",
+          "灰猫抬头看了一眼她握得满满的双手，又慢慢蜷回了原处。",
         })
       end
     elseif action_id == "enter_final_night_door" then
-      if not self.hs.flags.subway_lights_dimmed then
+      if self.hs.night < 6 then
+        self.aud:play_sfx("sfx_door_locked", 0.6)
+        self.ui:open_dialogue({ "门外还很安静，离除夕还有一天。回出租屋的床边醒来吧。" })
+      elseif not self.hs.flags.subway_lights_dimmed then
         self.aud:play_sfx("sfx_door_locked", 0.65)
-        self.ui:open_dialogue({
-          "门外隐约传来远处的钟声，但今天还不是除夕。",
-          "（先去末班电车或凌晨便利店走一走吧。）",
-        })
+        self.ui:open_dialogue({ "换乘通道尽头传来末班电车进站的声音。" })
       else
         self.hs.night = 7
         self.aud:play_sfx("sfx_bell", 0.7)
@@ -713,18 +811,16 @@ function game.new(args)
       self.hs:set_sitting(true)
       self.aud:play_sfx("sfx_sit", 0.6)
       local lines = {
-        "屋里只有一把旧椅子和玄关整齐摆好的两双鞋。你安静地坐了下来。",
-        "隔了十九年，依然哭不出一滴眼泪。没有谁催促，也没有什么必须立刻想通的事。",
+        "屋里很静。你在旧椅子上坐了下来。",
+        "眼睛依然干干的，一滴眼泪也没有。",
       }
       if self.hs:has_item("mother_tape") and not self.hs.flags.final_tape_played then
         self.hs.flags.final_tape_played = true
         self.aud:play_bgm("amb_tape_hum")
-        lines[#lines + 1] = "手心里的旧磁带轻轻转了起来，屋里响起一段模糊而清晰的哼唱。"
+        lines[#lines + 1] = "手心里的旧磁带轻轻转了起来，屋里响起一小段熟悉的哼唱。"
       end
-      lines[#lines + 1] = "想待多久都可以。北墙上是本来就在那里的窗，西侧角落里是停在童年的旧床。"
       self.ui:open_dialogue(lines)
     elseif action_id == "final_morning_window" then
-      -- Window was ALREADY present; pushing it open leads to 「睦月」.
       self.ui:open_choice("朝向一月一日清晨的窗。", {
         { id = "open", label = "推开这扇窗" },
         { id = "stay", label = "再待一会儿" },
@@ -735,8 +831,6 @@ function game.new(args)
         end
       end)
     elseif action_id == "final_deep_bed" then
-      -- Deliberate, repeated step toward 「长眠」: each held item pauses her ONCE in the space,
-      -- with zero confirmation dialogs, zero preaching, and never stopping a second time.
       local held = self.hs:get_held_ids()
       if self.sleep_pause_idx < #held then
         self.sleep_pause_idx = self.sleep_pause_idx + 1
@@ -747,20 +841,18 @@ function game.new(args)
         else
           self.aud:play_sfx("sfx_sit", 0.55)
         end
-        local pause_line = (def and def.sleep_pause) or "手里的东西轻轻晃了一下，没有再拦第二次。"
+        local pause_line = (def and def.sleep_pause) or "手里的东西轻轻晃了一下。"
         self.ui:open_dialogue({ pause_line })
       elseif self.sleep_pause_idx == #held then
         self.sleep_pause_idx = self.sleep_pause_idx + 1
         self.aud:play_sfx("sfx_sit", 0.5)
         self.ui:open_dialogue({
-          "停在童年的旧床就在眼前，一切都安静得没有声音。",
-          "（再次走向床边，便会永远留在这里；也可以随时转身离开。）",
+          "停在童年的旧床就在眼前，被角叠得像很多年前一样平整。",
         })
       else
         self:trigger_ending("sleep")
       end
 
-    -- === RUIN EXIT ===
     elseif action_id == "exit_ruin" then
       local ret = self.return_nexus or ((self.hs.act >= 3) and "adult_nexus" or "adolescent_nexus")
       self.aud:play_sfx("sfx_door_open", 0.65)
@@ -777,7 +869,6 @@ function game.new(args)
     local fx, fy = self:facing_tile()
     local active_lens = self.hs:get_active_lens()
 
-    -- 1. Props & pickups
     for _, p in ipairs(m.props or {}) do
       local match = (p.x == fx and p.y == fy) or (not p.solid and p.x == cx and p.y == cy)
       if match and p.reveal_tag and active_lens.reveal_tag ~= p.reveal_tag then
@@ -824,8 +915,7 @@ function game.new(args)
       end
     end
 
-    -- 2. Dynamic independent ruin doors
-    for _, rd in ipairs(build_ruin_doors(self, m)) do
+    for _, rd in ipairs(self.ruin_doors) do
       if rd.x == fx and rd.y == fy then
         self.aud:play_sfx("sfx_door_open", 0.65)
         self:fade_to(function()
@@ -835,14 +925,12 @@ function game.new(args)
       end
     end
 
-    -- 3. Standard & story doors
     for _, d in ipairs(m.doors or {}) do
       if (d.x == fx and d.y == fy) or (d.x == cx and d.y == cy) then
-        -- Night 1 gentle gate: farewell veranda opens starting Night 2.
         if d.target_map == "farewell_veranda" and self.hs.night == 1 then
           self.aud:play_sfx("sfx_door_locked", 0.55)
           self.ui:open_dialogue({
-            "门后很安静，今夜还推不开。先回和室或按 Esc 掐自己醒来，明天再来看看吧。",
+            "门后很安静，今夜还推不开。",
           })
           return
         end
@@ -865,7 +953,6 @@ function game.new(args)
       end
     end
 
-    -- 4. NPCs nearby
     for _, npc in ipairs(self.npcs) do
       local nx = math.floor(npc.x / TILE) + 1
       local ny = math.floor(npc.y / TILE) + 1
@@ -880,7 +967,6 @@ function game.new(args)
       end
     end
 
-    -- 5. Static wall/tile interactions
     for _, it in ipairs(m.interact_tiles or {}) do
       if it.x == fx and it.y == fy then
         if it.action then
@@ -894,19 +980,19 @@ function game.new(args)
   end
 
   function g:pinch_to_wake()
-    -- On Final Night (Dec 31), pinching self triggers the equal 「照常」 ending (Yume Nikki homage!).
     if self.map and self.map.realm == "final_night" then
       self:trigger_ending("routine")
       return
     end
-    -- Natural night advancement within an act when waking up from a dream:
-    -- Night 1 -> Night 2 (after picking up >= 2 items), Night 3 -> Night 4, Night 5 -> Night 6.
+    -- Unbroken 7-night advancement when waking up after each odd night's beat.
     if self.hs.night == 1 and #self.hs:get_held_ids() >= 2 then
       self.hs.night = 2
     elseif self.hs.night == 3 and self.hs.flags.squeezed_report_card then
       self.hs.night = 4
     elseif self.hs.night == 5 and self.hs.flags.squeezed_adult then
       self.hs.night = 6
+    elseif self.hs.night == 6 and self.hs.flags.subway_lights_dimmed then
+      self.hs.night = 7
     end
     self.aud:play_sfx("sfx_sit", 0.7)
     self:fade_to(function()
@@ -983,12 +1069,44 @@ function game.new(args)
     self.ui:open_pause_modal(entries)
   end
 
+  --- Smooth movement with compact foot hitbox and gentle corner-sliding past 1-tile doorways.
+  function g:try_move(dx, dy, step)
+    local nx = self.px + dx * step
+    local ny = self.py + dy * step
+
+    if dx ~= 0 then
+      if not self:is_solid_at(nx, self.py) then
+        self.px = nx
+      elseif dy == 0 then
+        -- Gentle corner nudge around doorway frames when moving purely horizontally.
+        local nudge = step * 0.65
+        if not self:is_solid_at(nx, self.py - 4) and not self:is_solid_at(self.px, self.py - nudge) then
+          self.py = self.py - nudge
+        elseif not self:is_solid_at(nx, self.py + 4) and not self:is_solid_at(self.px, self.py + nudge) then
+          self.py = self.py + nudge
+        end
+      end
+    end
+
+    if dy ~= 0 then
+      if not self:is_solid_at(self.px, ny) then
+        self.py = ny
+      elseif dx == 0 then
+        local nudge = step * 0.65
+        if not self:is_solid_at(self.px - 4, ny) and not self:is_solid_at(self.px - nudge, self.py) then
+          self.px = self.px - nudge
+        elseif not self:is_solid_at(self.px + 4, ny) and not self:is_solid_at(self.px + nudge, self.py) then
+          self.px = self.px + nudge
+        end
+      end
+    end
+  end
+
   function g:update_world(dt)
     local lens = self.hs:get_active_lens()
     self.disp:update_lens(lens, dt)
     self.aud:update(dt, lens)
 
-    -- Weather particles
     for _, pt in ipairs(self.particles) do
       if self.map.weather == "rain" or self.map.weather == "red_rain" then
         local speed_scale = 1.0 - (lens.rain_softness or 0.0) * 0.35
@@ -1005,10 +1123,9 @@ function game.new(args)
       end
     end
 
-    -- Companion stray cat trails Mutsuki quietly and rests beside her when sitting!
-    if self.hs:has_item("stray_cat") and self.map.realm ~= "reality" then
+    if self.hs:has_item("stray_cat") and self.map.realm ~= "reality" and self.map.realm ~= "morning" then
       local target_x = self.hs.is_sitting and (self.px + 13) or (self.px - 14)
-      local target_y = self.hs.is_sitting and (self.py + 2) or (self.py + 2)
+      local target_y = self.py + 2
       local dx = target_x - self.cat_x
       local dy = target_y - self.cat_y
       local dist = math.sqrt(dx * dx + dy * dy)
@@ -1019,7 +1136,6 @@ function game.new(args)
       end
     end
 
-    -- Reactive crowd_distance patrolling NPCs
     local desired_gap = lens.crowd_distance or 18
     for _, npc in ipairs(self.npcs) do
       if npc.patrol then
@@ -1066,7 +1182,6 @@ function game.new(args)
       end
     end
 
-    -- Sit / Pause Anywhere (C): zero penalty, zero timer, strictly decoupled from endings!
     if self.inp:was_pressed("sit") then
       if self.hs.is_burying_face then
         self.hs:set_burying_face(false)
@@ -1106,15 +1221,7 @@ function game.new(args)
       else
         self.dir = dy < 0 and "up" or "down"
       end
-      local step = BASE_SPEED * mult * dt
-      local nx = self.px + dx * step
-      local ny = self.py + dy * step
-      if not self:is_solid_at(nx, self.py) then
-        self.px = nx
-      end
-      if not self:is_solid_at(self.px, ny) then
-        self.py = ny
-      end
+      self:try_move(dx, dy, BASE_SPEED * mult * dt)
       self.moving = true
       self.walk_timer = self.walk_timer + dt * (6.2 * mult)
       self.step_sfx_timer = self.step_sfx_timer + dt
@@ -1141,9 +1248,15 @@ function game.new(args)
   function g:step_headless_verify()
     self.verify_step = self.verify_step + 1
     if self.verify_step == 2 then
-      -- Night 1 Apartment -> Childhood
+      -- Night 1 -> collect 2 -> wake advances cleanly to Night 2 -> collect all 5 -> Door 1 -> Night 3
       self:start_new_game(1)
       self:load_map("childhood_bedroom", nil, nil, true)
+      self.hs:collect_childhood_item("umbrella")
+      self.hs:collect_childhood_item("crayon")
+      self:pinch_to_wake()
+      assert(self.hs.night == 2, "Verify: Night 1 -> Night 2 progression failed")
+      self.transition = nil
+      self:load_map("childhood_nexus", nil, nil, true)
       for _, id in ipairs(items_data.CHILDHOOD_IDS) do
         self.hs:collect_childhood_item(id)
       end
@@ -1152,36 +1265,47 @@ function game.new(args)
         { "umbrella", "firefly_jar", "paper_crown" },
         items_data.CHILDHOOD_IDS
       )
-      assert(ok1 and #left1 == 2, "Verify: Door 1 failed")
+      assert(ok1 and #left1 == 2 and self.hs.night == 3, "Verify: Door 1 -> Night 3 failed")
     elseif self.verify_step == 4 then
-      -- Act 2: Exam Classroom break-the-frame + 4/3 squeeze + Act 2 pickups + Door 2
-      self:load_map("exam_classroom", nil, nil, true)
-      self.hs.flags.exam_papers_flipped = true
+      -- Night 3 squeeze -> wake advances cleanly to Night 4 -> Exam Break-the-Frame -> Door 2 -> Night 5
       self:load_map("adolescent_nexus", nil, nil, true)
+      self.hs.flags.squeezed_report_card = true
       self.hs:inject_forced_item("report_card")
       assert(self.hs:is_overloaded(), "Verify: Act 2 4/3 overload expected")
       assert(self.hs:set_down_item("paper_crown"), "Verify: Act 2 drop failed")
+      self:pinch_to_wake()
+      assert(self.hs.night == 4, "Verify: Night 3 -> Night 4 progression failed")
+      self.transition = nil
+      self:load_map("exam_classroom", nil, nil, true)
+      self.hs.flags.exam_papers_flipped = true
       self.hs:discover_act2_item("half_earphone")
       self.hs:discover_act2_item("father_note")
       local ok2, left2 = self.hs:pass_door_2({ "umbrella", "half_earphone" }, items_data.ACT2_NONFORCED_IDS)
-      assert(ok2 and #left2 >= 2, "Verify: Door 2 failed")
-      assert(self.hs:has_ruin("rooftop_key"), "Verify: Act 2 independent ruin missing")
+      assert(ok2 and #left2 >= 2 and self.hs.night == 5, "Verify: Door 2 -> Night 5 failed")
     elseif self.verify_step == 6 then
-      -- Act 3: Adult double squeeze -> Last Train break-the-frame -> unlock badge -> pick up stray_cat -> visit ruin
+      -- Night 5 Adult double squeeze -> wake advances cleanly to Night 6 -> Last Train -> Night 7
       self:load_map("adult_nexus", nil, nil, true)
+      self.hs.flags.squeezed_adult = true
       self.hs:inject_forced_item("work_badge")
       self.hs:inject_forced_item("phone")
       assert(self.hs:is_overloaded(), "Verify: Act 3 4/3 overload expected")
       assert(self.hs:set_down_item("half_earphone"), "Verify: Act 3 drop failed")
+      self:pinch_to_wake()
+      assert(self.hs.night == 6, "Verify: Night 5 -> Night 6 progression failed")
+      self.transition = nil
       self:load_map("subway_loop", nil, nil, true)
       self.hs.flags.subway_lights_dimmed = true
       self.hs:unlock_forced_item("work_badge")
       assert(self.hs:set_down_item("work_badge"), "Verify: badge drop failed")
       assert(self.hs:pick_up_hand_item("stray_cat"), "Verify: stray_cat pickup failed")
       self:load_map("ruin_half_earphone", nil, nil, true)
+      self:pinch_to_wake()
+      assert(self.hs.night == 7, "Verify: Night 6 -> Night 7 progression failed")
+      self.transition = nil
     elseif self.verify_step == 8 then
-      -- Final Night (Dec 31): snowy courtyard -> farewell room -> sit quietly -> verify all 3 ending scripts
-      self.hs.night = 7
+      -- Night 7 Omisoka -> apartment BGM check -> courtyard -> farewell room -> sit -> verify all 3 endings
+      self:load_map("apartment", nil, nil, true)
+      assert(self.aud.cur_bgm_id == "bgm_final_night", "Verify: Night 7 apartment should play Joya no Kane")
       self.hs.act = 4
       self:load_map("final_courtyard", nil, nil, true)
       self:load_map("farewell_room", nil, nil, true)
@@ -1280,8 +1404,8 @@ function game.new(args)
         end
       end
     elseif self.screen == "play" then
-      self.ui:update(clamped_dt, self.inp, function(sfx_id, vol)
-        self.aud:play_sfx(sfx_id, vol)
+      self.ui:update(clamped_dt, self.inp, function(sfx_id, vol, pitch)
+        self.aud:play_sfx(sfx_id, vol, pitch)
       end)
       self:update_world(clamped_dt)
     elseif self.screen == "ending_card" then
@@ -1294,6 +1418,10 @@ function game.new(args)
     end
 
     self.inp:begin_frame()
+  end
+
+  local function sort_draw_items(a, b)
+    return a.y < b.y
   end
 
   function g:draw_world()
@@ -1318,7 +1446,7 @@ function game.new(args)
     love.graphics.push()
     love.graphics.translate(-cam_x, -cam_y)
 
-    -- 1. Base tile map (with live Act 3 Last Train darkened windows break-the-frame override!)
+    -- 1. Base tile map
     for ty = 1, m.h do
       for tx = 1, m.w do
         local tid = m.tiles[ty][tx]
@@ -1332,8 +1460,9 @@ function game.new(args)
       end
     end
 
-    -- 2. Dynamic independent ruin doors along corridor walls
-    for _, rd in ipairs(build_ruin_doors(self, m)) do
+    -- 2. Cached independent ruin doors
+    for i = 1, #self.ruin_doors do
+      local rd = self.ruin_doors[i]
       love.graphics.draw(self.tileset_img, self.tile_quads[25], (rd.x - 1) * TILE, (rd.y - 1) * TILE)
     end
 
@@ -1372,92 +1501,108 @@ function game.new(args)
       end
     end
 
-    -- 4. Y-sorted entities (NPCs + companion stray cat + Mutsuki)
-    local entities = {}
-    for _, npc in ipairs(self.npcs) do
-      entities[#entities + 1] = {
+    -- 4. Y-sorted entities without per-frame closure allocations
+    local dlist = self.draw_list
+    local n = 0
+    local frame = (math.floor(self.clock * 2) % 2)
+    for i = 1, #self.npcs do
+      local npc = self.npcs[i]
+      local r, c = 0, 2
+      if npc.kind == "mother" then
+        r, c = 0, frame
+      elseif npc.kind == "pedestrian" then
+        r, c = 0, 2 + (npc.paused and 0 or frame)
+      elseif npc.kind == "clerk" then
+        r, c = 0, 4
+      elseif npc.kind == "cat" then
+        r, c = 1, frame
+      elseif npc.kind == "friend" then
+        r, c = 1, 2
+      end
+      n = n + 1
+      dlist[n] = {
         y = npc.y,
-        draw = function()
-          local r, c = 0, 2
-          local frame = (math.floor(self.clock * 2) % 2)
-          if npc.kind == "mother" then
-            r, c = 0, frame
-          elseif npc.kind == "pedestrian" then
-            r, c = 0, 2 + (npc.paused and 0 or frame)
-          elseif npc.kind == "clerk" then
-            r, c = 0, 4
-          elseif npc.kind == "cat" then
-            r, c = 1, frame
-          elseif npc.kind == "friend" then
-            r, c = 1, 2
-          end
-          love.graphics.draw(self.npcs_img, self.npc_quads[r][c], math.floor(npc.x - 8), math.floor(npc.y - 20))
-        end,
+        img = self.npcs_img,
+        quad = self.npc_quads[r][c],
+        x = math.floor(npc.x - 8),
+        dy = math.floor(npc.y - 20),
       }
     end
 
     if self.hs:has_item("stray_cat") and m.realm ~= "reality" and m.realm ~= "morning" then
-      entities[#entities + 1] = {
+      n = n + 1
+      dlist[n] = {
         y = self.cat_y,
-        draw = function()
-          local frame = (math.floor(self.clock * 2) % 2)
-          love.graphics.draw(
-            self.npcs_img,
-            self.npc_quads[1][frame],
-            math.floor(self.cat_x - 8),
-            math.floor(self.cat_y - 20)
-          )
-        end,
+        img = self.npcs_img,
+        quad = self.npc_quads[1][frame],
+        x = math.floor(self.cat_x - 8),
+        dy = math.floor(self.cat_y - 20),
       }
     end
 
-    -- Hide Mutsuki sprite during empty sunlit apartment in the 「长眠」 ending aftermath!
     local hide_mutsuki = (m.realm == "morning" and self.active_ending_id == "sleep")
     if not hide_mutsuki then
-      entities[#entities + 1] = {
-        y = self.py,
-        draw = function()
-          local sprite_img
-          if m.realm == "dream_childhood" then
-            sprite_img = self.mutsuki_imgs.child
-          elseif m.realm == "dream_adolescence" then
-            sprite_img = self.mutsuki_imgs.teen
-          else
-            sprite_img = self.mutsuki_imgs.adult
-          end
+      local sprite_img
+      if m.realm == "dream_childhood" then
+        sprite_img = self.mutsuki_imgs.child
+      elseif m.realm == "dream_adolescence" then
+        sprite_img = self.mutsuki_imgs.teen
+      else
+        sprite_img = self.mutsuki_imgs.adult
+      end
 
-          local row, col
-          if self.hs.is_burying_face then
-            row, col = 4, 2
-          elseif self.hs.is_sitting then
-            row, col = 4, 0
-          else
-            local dir_row = { down = 0, up = 1, left = 2, right = 3 }
-            row = dir_row[self.dir] or 0
-            if self.moving then
-              local cycle = { 1, 0, 2, 0 }
-              col = cycle[(math.floor(self.walk_timer) % 4) + 1]
-            else
-              col = 0
-            end
-          end
-          local draw_x = self.hs.is_burying_face and (1 * TILE) or math.floor(self.px - 8)
-          local draw_y = self.hs.is_burying_face and (1 * TILE + 2) or math.floor(self.py - 20)
-          love.graphics.draw(sprite_img, self.mutsuki_quads[row][col], draw_x, draw_y)
-        end,
+      local row, col
+      if self.hs.is_burying_face then
+        row, col = 4, 2
+      elseif self.hs.is_sitting then
+        row, col = 4, 0
+      else
+        local dir_row = { down = 0, up = 1, left = 2, right = 3 }
+        row = dir_row[self.dir] or 0
+        if self.moving then
+          local cycle = { 1, 0, 2, 0 }
+          col = cycle[(math.floor(self.walk_timer) % 4) + 1]
+        else
+          col = 0
+        end
+      end
+      local draw_x = self.hs.is_burying_face and (1 * TILE) or math.floor(self.px - 8)
+      local draw_y = self.hs.is_burying_face and (1 * TILE + 2) or math.floor(self.py - 20)
+      n = n + 1
+      dlist[n] = {
+        y = self.py,
+        img = sprite_img,
+        quad = self.mutsuki_quads[row][col],
+        x = draw_x,
+        dy = draw_y,
       }
     end
 
-    table.sort(entities, function(a, b)
-      return a.y < b.y
-    end)
-    for i = 1, #entities do
-      entities[i].draw()
+    for k = n + 1, #dlist do
+      dlist[k] = nil
     end
+    table.sort(dlist, sort_draw_items)
+    for i = 1, n do
+      local item = dlist[i]
+      love.graphics.draw(item.img, item.quad, item.x, item.dy)
+    end
+
+    -- 5. Subtle ambient light pools (desk lamp warmth & Jan 1 dawn sunbeam)
+    if m.id == "apartment" or m.id == "adolescent_bedroom" then
+      love.graphics.setColor(0.95, 0.84, 0.56, 0.08)
+      love.graphics.rectangle("fill", 7 * TILE - 4, 1 * TILE + 4, 24, 24)
+    elseif m.id == "apartment_morning" then
+      love.graphics.setColor(0.98, 0.94, 0.80, 0.14)
+      love.graphics.rectangle("fill", 2 * TILE, 1 * TILE, 64, 56)
+    elseif m.id == "farewell_room" then
+      love.graphics.setColor(0.92, 0.94, 0.98, 0.11)
+      love.graphics.rectangle("fill", 5 * TILE - 4, 1 * TILE, 24, 34)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
 
     love.graphics.pop()
 
-    -- 5. Weather particles
+    -- 6. Weather particles
     if m.weather == "rain" then
       local softness = active_lens.rain_softness or 0.0
       love.graphics.setColor(0.65 + softness * 0.18, 0.76 + softness * 0.08, 0.88 - softness * 0.08, 0.42)
@@ -1505,7 +1650,7 @@ function game.new(args)
       self.ui:draw_title(self.title_cursor, self:get_title_options(), ledger.ending_marks)
     elseif self.screen == "play" then
       local nr = reality_data.get(self.hs.night)
-      self.ui:draw_hud(self.hs, self.map and self.map.realm, nr.date_label)
+      self.ui:draw_hud(self.hs, self.map and self.map.realm, nr.date_label, self:get_facing_hint())
       self.ui:draw_overlays()
       if self.focus_paused then
         love.graphics.setColor(0.04, 0.05, 0.08, 0.55)

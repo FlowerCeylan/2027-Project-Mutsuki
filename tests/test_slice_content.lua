@@ -24,6 +24,14 @@ local FORBIDDEN_WORDS = {
   "坠落",
 }
 
+-- Meta-tutorial spoilers that should never leak into atmospheric world prose.
+local FORBIDDEN_META_LEAKS = {
+  "按 C",
+  "按 Esc",
+  "按 Z",
+  "已记住",
+}
+
 local function check_lines(lines, context)
   if not lines then
     return
@@ -33,6 +41,12 @@ local function check_lines(lines, context)
       lu.assertNil(
         line:find(word, 1, true),
         "Forbidden word '" .. word .. "' in " .. context .. ": " .. line
+      )
+    end
+    for _, leak in ipairs(FORBIDDEN_META_LEAKS) do
+      lu.assertNil(
+        line:find(leak, 1, true),
+        "Meta-tutorial leak '" .. leak .. "' in " .. context .. ": " .. line
       )
     end
   end
@@ -106,6 +120,18 @@ function TestSliceContent:testAll26MapsDoorsSpawnsAudioAndTextGuardrails()
     end
   end
   lu.assertEquals(count, 29)
+
+  -- All three dream bedrooms must wire the wake-up bed action so players can sleep back to reality.
+  for _, bed_map in ipairs({ "childhood_bedroom", "adolescent_bedroom", "adult_bedroom" }) do
+    local m = maps.get(bed_map)
+    local has_dream_bed = false
+    for _, p in ipairs(m.props or {}) do
+      if p.action == "dream_bed" then
+        has_dream_bed = true
+      end
+    end
+    lu.assertTrue(has_dream_bed, "Missing dream_bed action in " .. bed_map)
+  end
 end
 
 function TestSliceContent:testAllSevenNightsAndThreeEqualEndingsObeySpiritualCore()

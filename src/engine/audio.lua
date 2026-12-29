@@ -1,5 +1,6 @@
 -- Gentle, crash-proof audio manager with smooth BGM crossfade, lens ambient layering,
--- gentle default volume (70%), and graceful focus-loss attenuation.
+-- isolated source caches (prevents stop/play collisions), gentle default volume (70%),
+-- and graceful focus-loss attenuation.
 local audio = {}
 
 local function safe_call(fn, ...)
@@ -18,6 +19,8 @@ function audio.new()
     master_volume = 0.70,
     focus_paused = false,
     bgm_cache = {},
+    amb_cache = {},
+    lens_cache = {},
     sfx_cache = {},
     cur_bgm_id = nil,
     cur_bgm = nil,
@@ -111,7 +114,7 @@ function audio.new()
       safe_call(self.amb_source.stop, self.amb_source)
     end
     self.amb_id = id
-    self.amb_source = load_source(self.bgm_cache, id, "stream")
+    self.amb_source = load_source(self.amb_cache, id, "stream")
     self.amb_gain = 0.0
     if self.amb_source then
       safe_call(self.amb_source.setLooping, self.amb_source, true)
@@ -153,7 +156,6 @@ function audio.new()
       end
     end
 
-    -- Room ambient softens gently when holding umbrella / half-earphone!
     if self.amb_source then
       local softness = (active_lens and active_lens.rain_softness) or 0.0
       local target_amb = 0.60 * (1.0 - softness * 0.62)
@@ -161,14 +163,18 @@ function audio.new()
       safe_call(self.amb_source.setVolume, self.amb_source, self.amb_gain * m)
     end
 
-    -- Lens-specific audio layer (e.g., Mother's Old Tape faint hummed lullaby).
+    -- Prevent double-playing when the same track is already active as main BGM.
     local wanted_layer = active_lens and active_lens.audio_layer or nil
+    if wanted_layer and wanted_layer == self.cur_bgm_id then
+      wanted_layer = nil
+    end
+
     if wanted_layer ~= self.lens_amb_id then
       if self.lens_amb_source then
         safe_call(self.lens_amb_source.stop, self.lens_amb_source)
       end
       self.lens_amb_id = wanted_layer
-      self.lens_amb_source = load_source(self.bgm_cache, wanted_layer, "stream")
+      self.lens_amb_source = load_source(self.lens_cache, wanted_layer, "stream")
       self.lens_amb_gain = 0.0
       if self.lens_amb_source then
         safe_call(self.lens_amb_source.setLooping, self.lens_amb_source, true)

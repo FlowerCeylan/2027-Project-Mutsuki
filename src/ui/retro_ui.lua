@@ -161,8 +161,12 @@ function retro_ui.new(items_image)
         dlg.char_acc = dlg.char_acc + dt * 34
         local step = math.floor(dlg.char_acc)
         if step > 0 then
+          local prev_chars = dlg.shown_chars
           dlg.char_acc = dlg.char_acc - step
           dlg.shown_chars = math.min(page.total_chars, dlg.shown_chars + step)
+          if sfx_fn and math.floor(dlg.shown_chars / 3) > math.floor(prev_chars / 3) then
+            sfx_fn("sfx_ui_move", 0.14, 0.84 + (dlg.shown_chars % 4) * 0.03)
+          end
         end
       end
       if inp:was_pressed("confirm") or inp:was_pressed("cancel") then
@@ -365,10 +369,22 @@ function retro_ui.new(items_image)
     end
   end
 
-  function ui:draw_hud(hand_st, realm, date_label)
+  function ui:draw_hud(hand_st, realm, date_label, facing_hint)
     if realm == "morning" then
       return
     end
+    local function draw_facing_cue()
+      if facing_hint and not self:is_blocking() and self.toast_timer <= 0 then
+        love.graphics.setFont(self.font_small)
+        local txt = "Z · " .. facing_hint
+        local tw = self.font_small:getWidth(txt)
+        love.graphics.setColor(0.055, 0.063, 0.098, 0.82)
+        love.graphics.rectangle("fill", 622 - tw - 14, 450, tw + 14, 20)
+        love.graphics.setColor(0.92, 0.88, 0.76, 0.92)
+        love.graphics.print(txt, 622 - tw - 7, 454)
+      end
+    end
+
     if realm == "reality" then
       love.graphics.setFont(self.font_small)
       local dtxt = date_label or "12月25日 · 夜一"
@@ -383,6 +399,7 @@ function retro_ui.new(items_image)
         or "Z 调查   C 坐下   Esc 菜单   F4 全屏")
       love.graphics.setColor(0.72, 0.75, 0.82, 0.78)
       love.graphics.print(cue, 18, 456)
+      draw_facing_cue()
       love.graphics.setColor(1, 1, 1, 1)
       return
     end
@@ -440,6 +457,7 @@ function retro_ui.new(items_image)
       and "安静地坐着  （按 C 或移动起身）"
       or "Z 调查   Q/E 切换心象   C 坐下   Esc 菜单"
     love.graphics.print(hint, 18, 456)
+    draw_facing_cue()
     love.graphics.setColor(1, 1, 1, 1)
   end
 

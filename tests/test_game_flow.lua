@@ -205,3 +205,90 @@ function TestGameFlow:testFullSevenNightPlaythroughAndEndings()
 
   _G.love = nil
 end
+
+function TestGameFlow:testFootAABBCollisionFacingHintsAndReversibleDrops()
+  install_mock_love()
+  package.loaded["src.engine.game"] = nil
+  local game_mod = require("src.engine.game")
+  local g = game_mod.new({})
+  g:start_new_game(1)
+
+  -- Apartment tile x=1 is solid wall [0..16). Foot AABB (half_w=4.5) must block before center hits wall.
+  lu.assertTrue(g:is_solid_at(19, 64))
+  lu.assertFalse(g:is_solid_at(24, 64))
+
+  -- Walking directly into a wall must never clip into a solid position.
+  g.px, g.py = 24, 64
+  for _ = 1, 30 do
+    g:try_move(-1, 0, 2.0)
+    lu.assertFalse(g:is_solid_at(g.px, g.py))
+  end
+  lu.assertTrue(g.px >= 20.5)
+
+  -- Cached independent ruin doors produce clear bottom-right facing cues.
+  g.hs:collect_childhood_item("umbrella")
+  g.hs:collect_childhood_item("crayon")
+  g.hs:collect_childhood_item("firefly_jar")
+  g.hs:collect_childhood_item("paper_crown")
+  g.hs:collect_childhood_item("mother_tape")
+  local ok1 = g.hs:pass_door_1(
+    { "umbrella", "firefly_jar", "paper_crown" },
+    require("src.content.mutsuki.items").CHILDHOOD_IDS
+  )
+  lu.assertTrue(ok1)
+  g:load_map("adolescent_nexus", nil, nil, true)
+  lu.assertTrue(#g.ruin_doors >= 2)
+  local rd = g.ruin_doors[1]
+  g.px = (rd.x - 1) * 16 + 8
+  g.py = rd.y * 16 + 8
+  g.dir = "up"
+  lu.assertStrContains(g:get_facing_hint() or "", "遗址 · ")
+
+  -- Reversible Act 3 forced-item choices: choosing "keep" once must still allow muting later.
+  g.hs:inject_forced_item("work_badge")
+  g.hs:inject_forced_item("phone")
+  g:handle_action("store_phone_counter")
+  lu.assertNotNil(g.ui.choice)
+  g.ui.choice.on_select(g.ui.choice.options[2]) -- "keep"
+  g.ui.choice = nil
+  lu.assertTrue(g.hs:has_item("phone"))
+  lu.assertTrue(g.hs.forced_locked.phone)
+
+  g:handle_action("store_phone_counter")
+  lu.assertNotNil(g.ui.choice)
+  g.ui.choice.on_select(g.ui.choice.options[1]) -- "mute"
+  g.ui.choice = nil
+  lu.assertFalse(g.hs:has_item("phone"))
+  lu.assertTrue(g.hs.flags.phone_muted_in_dream)
+
+  _G.love = nil
+end
+
+function TestGameFlow:testAudioCacheIsolationAndNoDuplicateTapeHum()
+  install_mock_love()
+  package.loaded["src.engine.audio"] = nil
+  local audio_mod = require("src.engine.audio")
+  local aud = audio_mod.new()
+
+  -- Separate caches prevent BGM and room ambient tracks from colliding on stop().
+  aud:play_bgm("amb_tape_hum")
+  aud:set_room_ambient("amb_tape_hum")
+  lu.assertNotNil(aud.cur_bgm)
+  lu.assertNotNil(aud.amb_source)
+  lu.assertNotEquals(aud.cur_bgm, aud.amb_source)
+
+  -- Lens audio layer must not double-play when identical to active BGM (e.g. farewell_room tape).
+  local tape_lens = { audio_layer = "amb_tape_hum", audio_pitch = 1.0 }
+  aud:update(0.05, tape_lens)
+  lu.assertNil(aud.lens_amb_id)
+  lu.assertNil(aud.lens_amb_source)
+
+  -- Once main BGM changes, lens layer activates cleanly in its own isolated cache.
+  aud:play_bgm("bgm_final_night")
+  aud:update(0.05, tape_lens)
+  lu.assertEquals(aud.lens_amb_id, "amb_tape_hum")
+  lu.assertNotNil(aud.lens_amb_source)
+  lu.assertNotEquals(aud.lens_amb_source, aud.amb_source)
+
+  _G.love = nil
+end
