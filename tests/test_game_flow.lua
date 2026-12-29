@@ -192,16 +192,152 @@ function TestGameFlow:testFullSevenNightPlaythroughAndEndings()
   lu.assertTrue(g2.hs.doors_passed.door_2)
   g2:draw()
 
-  -- Verify triggering each equal ending cleanly records its title mark and renders ending card.
+  -- Verify triggering each equal ending defers save cleanup until epilogue finishes, then renders ending card.
   for _, eid in ipairs({ "sleep", "routine", "mutsuki" }) do
+    g2.screen = "play"
+    g2:load_map("farewell_room", nil, nil, true)
+    g2.store:save_diary({
+      map_id = "apartment",
+      px = 88,
+      py = 88,
+      dir = "down",
+      hand = g2.hs:to_snapshot(),
+    })
     g2:trigger_ending(eid)
-    for _ = 1, 20 do
+    lu.assertTrue(g2.ending_in_progress)
+    -- Focus loss during fade-out must not overwrite suspend, and pre-ending saves stay intact until epilogue ends.
+    g2:focus(false)
+    g2:focus(true)
+    lu.assertNotNil(g2.store:load_suspend())
+    lu.assertNotNil(g2.store:load_diary())
+    lu.assertNil(g2.store:load_ledger().ending_marks[eid])
+
+    -- Drive fade transition and advance all epilogue dialogue pages until reaching ending_card.
+    local safety = 0
+    while g2.screen ~= "ending_card" and safety < 160 do
+      safety = safety + 1
+      if not g2.transition and g2.ui.dialogue then
+        g2:keypressed("z")
+      end
       g2:update(0.05)
       g2:draw()
     end
+
+    lu.assertEquals(g2.screen, "ending_card", "Did not reach ending_card for " .. eid)
+    lu.assertFalse(g2.ending_in_progress)
+    lu.assertNil(g2.store:load_suspend())
+    lu.assertNil(g2.store:load_diary())
     local ledger = g2.store:load_ledger()
     lu.assertTrue(ledger.ending_marks[eid], "Ending mark not persisted for " .. eid)
+    g2:draw()
   end
+
+  _G.love = nil
+end
+
+function TestGameFlow:testCrossDoorLedgerRecoveryAndAct2AndInteractionPriority()
+  install_mock_love()
+  package.loaded["src.engine.game"] = nil
+  local game_mod = require("src.engine.game")
+  local g = game_mod.new({})
+  g:start_new_game(1)
+
+  -- 1. Simulate stale pre-Door-1 diary fallback merged with irreversible post-Door-1 ledger.
+  for _, id in ipairs({ "umbrella", "crayon", "firefly_jar", "paper_crown", "mother_tape" }) do
+    g.hs:collect_childhood_item(id)
+  end
+  g.hs.night = 2
+  g.store:save_diary({
+    map_id = "childhood_nexus",
+    px = 120,
+    py = 136,
+    dir = "up",
+    hand = g.hs:to_snapshot(),
+  })
+  g.store:clear_suspend()
+  g.store:record_door_passed("door_1", { "crayon", "mother_tape" })
+
+  local g_rec = game_mod.new({})
+  g_rec:continue_saved_game()
+  lu.assertEquals(g_rec.hs.act, 2)
+  lu.assertEquals(g_rec.hs.night, 3)
+  lu.assertEquals(g_rec.map.id, "apartment")
+  lu.assertEquals(#g_rec.hs:get_held_ids(), 3)
+  lu.assertFalse(g_rec.hs:has_item("crayon"))
+  lu.assertFalse(g_rec.hs:has_item("mother_tape"))
+  lu.assertTrue(g_rec.hs:has_ruin("crayon"))
+  lu.assertTrue(g_rec.hs:has_ruin("mother_tape"))
+
+  -- 2. Act 2 keepsake picked up at 3/3 enters hand (4/3), triggers hand_manage prompt, and is blocked at doors.
+  g_rec:load_map("adolescent_bedroom", nil, nil, true)
+  g_rec:handle_action("pickup_father_note")
+  lu.assertTrue(g_rec.hs:has_item("father_note"))
+  lu.assertTrue(g_rec.hs:is_overloaded())
+  for _ = 1, 12 do
+    if g_rec.ui.dialogue then
+      g_rec:keypressed("z")
+    end
+    g_rec:update(0.05)
+  end
+  lu.assertNotNil(g_rec.ui.modal)
+  lu.assertEquals(g_rec.ui.modal.kind, "hand_manage")
+
+  -- Closing modal with Esc keeps 4/3 overload; nexus doors block until player sets down 1 item.
+  g_rec:keypressed("escape")
+  g_rec:update(0.05)
+  lu.assertNil(g_rec.ui.modal)
+  g_rec:load_map("adult_nexus", 2, 8, true)
+  g_rec.dir = "up" -- facing subway_loop door at (2, 7)
+  g_rec:interact()
+  lu.assertNil(g_rec.transition)
+  lu.assertNotNil(g_rec.ui.dialogue)
+  g_rec.ui.dialogue = nil
+
+  -- Dropping father_note creates its ruin and keeps Door 2 from resurrecting it.
+  lu.assertTrue(g_rec.hs:set_down_item("father_note"))
+  lu.assertTrue(g_rec.hs:has_ruin("father_note"))
+  for _, cid in ipairs(g_rec.hs:get_door2_candidates()) do
+    lu.assertNotEquals(cid, "father_note")
+  end
+
+  -- 3. Interaction priority on rooftop_dusk: facing fence (6,1) from (6,2) must NOT be shadowed by friend at (7,2).
+  g_rec:load_map("rooftop_dusk", 6, 2, true)
+  g_rec.dir = "up"
+  lu.assertEquals(g_rec:get_facing_hint(), "查看")
+  g_rec:interact()
+  lu.assertNotNil(g_rec.ui.dialogue)
+  lu.assertStrContains(g_rec.ui.dialogue.pages[1].lines[1], "远处居民楼")
+  g_rec.ui.dialogue = nil
+
+  -- Facing away from static NPC at (7,2) must produce nil hint; facing directly right must match friend.
+  g_rec.dir = "left"
+  lu.assertNil(g_rec:get_facing_hint())
+  g_rec.dir = "right"
+  lu.assertEquals(g_rec:get_facing_hint(), "靠近")
+  g_rec:interact()
+  lu.assertNotNil(g_rec.ui.dialogue)
+  lu.assertStrContains(g_rec.ui.dialogue.pages[1].lines[1], "同桌")
+
+  -- 4. Stale Act 2 snapshot + post-Door-2 ledger strips report_card and advances cleanly to Act 3 Night 5.
+  g_rec.hs:inject_forced_item("report_card")
+  g_rec.store:save_diary({
+    map_id = "adolescent_nexus",
+    px = 120,
+    py = 136,
+    dir = "up",
+    hand = g_rec.hs:to_snapshot(),
+  })
+  g_rec.store:clear_suspend()
+  g_rec.store:record_door_passed("door_2", { "firefly_jar" })
+  local g_rec2 = game_mod.new({})
+  g_rec2:continue_saved_game()
+  lu.assertEquals(g_rec2.hs.act, 3)
+  lu.assertEquals(g_rec2.hs.night, 5)
+  lu.assertEquals(g_rec2.map.id, "apartment")
+  lu.assertFalse(g_rec2.hs:has_item("report_card"))
+  lu.assertNil(g_rec2.hs.forced_locked.report_card)
+  lu.assertFalse(g_rec2.hs:has_item("firefly_jar"))
+  lu.assertTrue(g_rec2.hs:has_ruin("firefly_jar"))
 
   _G.love = nil
 end

@@ -73,13 +73,7 @@ if ! command -v love >/dev/null 2>&1; then
   fi
 fi
 
-# 6. Persist PATH and Lua module paths for non-interactive shells
-sed -i '/case \$- in/,/esac/d' "$HOME/.bashrc" 2>/dev/null || true
-grep -qxF 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.bashrc" || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
-grep -qxF 'export LUA_PATH="$HOME/.local/share/lua/5.1/?.lua;$HOME/.local/share/lua/5.1/?/init.lua;;"' "$HOME/.bashrc" || echo 'export LUA_PATH="$HOME/.local/share/lua/5.1/?.lua;$HOME/.local/share/lua/5.1/?/init.lua;;"' >> "$HOME/.bashrc"
-grep -qxF 'export LUA_CPATH="$HOME/.local/lib/lua/5.1/?.so;;"' "$HOME/.bashrc" || echo 'export LUA_CPATH="$HOME/.local/lib/lua/5.1/?.so;;"' >> "$HOME/.bashrc"
-
-# 7. Sanity check
+# 6. Sanity check
 "$BIN_DIR/luajit" -v
 "$BIN_DIR/luacheck" --version
 "$BIN_DIR/luajit" -e 'require("luaunit"); print("luaunit: ok")'
@@ -88,3 +82,12 @@ if command -v love >/dev/null 2>&1; then
 else
   echo "love: not installed (Ubuntu apt mirrors unreachable in current network mode)"
 fi
+
+# 7. Print shell export hints without touching user dotfiles
+cat <<'EOF'
+
+To use the local LuaJIT/luacheck toolchain in your current shell, run:
+  export PATH="$HOME/.local/bin:$PATH"
+  export LUA_PATH="$HOME/.local/share/lua/5.1/?.lua;$HOME/.local/share/lua/5.1/?/init.lua;;"
+  export LUA_CPATH="$HOME/.local/lib/lua/5.1/?.so;;"
+EOF

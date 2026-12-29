@@ -31,6 +31,9 @@
 - 静态检查与自动化测试：
   ```bash
   bash scripts/setup-env.sh
+  export PATH="$HOME/.local/bin:$PATH"
+  export LUA_PATH="$HOME/.local/share/lua/5.1/?.lua;$HOME/.local/share/lua/5.1/?/init.lua;;"
+  export LUA_CPATH="$HOME/.local/lib/lua/5.1/?.so;;"
   luacheck conf.lua main.lua src tests
   luajit tests/run_all.lua -v
   ```

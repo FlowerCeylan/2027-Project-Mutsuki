@@ -15,12 +15,20 @@ jobs:
     name: LuaCheck & LuaJIT Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout SHA-256 repository
+      - name: Checkout exact SHA-256 commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BRANCH="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
-          git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          REF="${GITHUB_SHA}"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${GITHUB_REF:-}" ]; then
+            REF="${GITHUB_REF}"
+          fi
+          git init --object-format=sha256 -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth 1 origin "$REF"
+          git checkout --detach -q FETCH_HEAD
       - name: Provision LuaJIT, luacheck, and luaunit
         run: bash scripts/setup-env.sh
       - name: Run static analysis (luacheck)
@@ -39,12 +47,20 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint-and-unit-tests
     steps:
-      - name: Checkout SHA-256 repository
+      - name: Checkout exact SHA-256 commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BRANCH="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
-          git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          REF="${GITHUB_SHA}"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${GITHUB_REF:-}" ]; then
+            REF="${GITHUB_REF}"
+          fi
+          git init --object-format=sha256 -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth 1 origin "$REF"
+          git checkout --detach -q FETCH_HEAD
       - name: Install LÖVE 11.5 and Xvfb
         run: |
           sudo apt-get update -qq
@@ -56,16 +72,24 @@ jobs:
           grep -q "MUTSUKI_HEADLESS_VERIFY_OK" verify.log
 
   package-builds:
-    name: Package Playable Builds (.love, Windows x64, macOS)
+    name: Package Playable Builds (.love, Windows x64)
     runs-on: ubuntu-latest
     needs: love-headless-verify
     steps:
-      - name: Checkout SHA-256 repository
+      - name: Checkout exact SHA-256 commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BRANCH="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
-          git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          REF="${GITHUB_SHA}"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${GITHUB_REF:-}" ]; then
+            REF="${GITHUB_REF}"
+          fi
+          git init --object-format=sha256 -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth 1 origin "$REF"
+          git checkout --detach -q FETCH_HEAD
       - name: Package cross-platform .love archive
         run: bash scripts/package_love.sh
 
@@ -82,22 +106,55 @@ jobs:
           cp assets/fonts/fusion-pixel/OFL.txt build/win64/FONT_OFL.txt
           (cd build/win64 && zip -9 -r ../../dist/mutsuki-win64-portable.zip .)
 
-      - name: Build macOS .app bundle
+      - name: Upload .love & Windows playable artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutsuki-builds-love-win64
+          path: |
+            dist/mutsuki.love
+            dist/mutsuki-win64-portable.zip
+
+  package-macos:
+    name: Package Playable Build (macOS signed .app)
+    runs-on: macos-latest
+    needs: love-headless-verify
+    steps:
+      - name: Checkout exact SHA-256 commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          REF="${GITHUB_SHA}"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${GITHUB_REF:-}" ]; then
+            REF="${GITHUB_REF}"
+          fi
+          git init --object-format=sha256 -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            fetch --no-tags --depth 1 origin "$REF"
+          git checkout --detach -q FETCH_HEAD
+      - name: Package cross-platform .love archive
+        run: bash scripts/package_love.sh
+
+      - name: Build and ad-hoc sign macOS .app bundle
         run: |
           mkdir -p build/macos
           curl -fsSL -o build/love-macos.zip https://github.com/love2d/love/releases/download/11.5/love-11.5-macos.zip
           unzip -q build/love-macos.zip -d build/macos
           mv build/macos/love.app build/macos/Mutsuki.app
           cp dist/mutsuki.love build/macos/Mutsuki.app/Contents/Resources/mutsuki.love
-          sed -i 's/<string>LÖVE<\/string>/<string>睦月<\/string>/g; s/org\.love2d\.love/io.github.flowerceylan.mutsuki/g' \
-            build/macos/Mutsuki.app/Contents/Info.plist
-          (cd build/macos && zip -9 -r -y ../../dist/mutsuki-macos.zip Mutsuki.app)
+          PLIST="build/macos/Mutsuki.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName 睦月" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.flowerceylan.mutsuki" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UTExportedTypeDeclarations" "$PLIST" || true
+          plutil -lint "$PLIST"
+          xattr -cr build/macos/Mutsuki.app || true
+          codesign --force --deep --sign - build/macos/Mutsuki.app
+          codesign --verify --deep --strict --verbose=2 build/macos/Mutsuki.app
+          ditto -c -k --keepParent build/macos/Mutsuki.app dist/mutsuki-macos.zip
 
-      - name: Upload downloadable playable artifacts
+      - name: Upload macOS playable artifact
         uses: actions/upload-artifact@v7
         with:
-          name: mutsuki-full-game-builds
-          path: |
-            dist/mutsuki.love
-            dist/mutsuki-win64-portable.zip
-            dist/mutsuki-macos.zip
+          name: mutsuki-builds-macos
+          path: dist/mutsuki-macos.zip

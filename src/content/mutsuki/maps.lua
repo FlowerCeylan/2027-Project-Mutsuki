@@ -407,7 +407,8 @@ local RAW_MAPS = {
     interact_tiles = {},
     npcs = {},
     doors = {
-      { x = 6, y = 1, target_map = "adolescent_nexus", target_x = 8, target_y = 9, label = "布告长廊" },
+      { x = 6, y = 1, target_map = "adolescent_nexus", target_x = 8, target_y = 9, label = "布告长廊",
+        requires_not_overloaded = true },
     },
   },
 
@@ -468,8 +469,10 @@ local RAW_MAPS = {
     },
     doors = {
       { x = 8, y = 11, target_map = "adolescent_bedroom", target_x = 6, target_y = 2, label = "书桌前" },
-      { x = 2, y = 8, target_map = "exam_classroom", target_x = 6, target_y = 8, label = "考场教室" },
-      { x = 14, y = 8, target_map = "redpen_alley", target_x = 6, target_y = 8, label = "红笔雨巷" },
+      { x = 2, y = 8, target_map = "exam_classroom", target_x = 6, target_y = 8, label = "考场教室",
+        requires_not_overloaded = true },
+      { x = 14, y = 8, target_map = "redpen_alley", target_x = 6, target_y = 8, label = "红笔雨巷",
+        requires_not_overloaded = true },
       { x = 2, y = 3, target_map = "rooftop_dusk", target_x = 6, target_y = 7, label = "傍晚天台",
         requires_not_overloaded = true },
       { x = 14, y = 3, action = "advance_night_hint", label = "走廊尽头" },
@@ -546,7 +549,8 @@ local RAW_MAPS = {
     interact_tiles = {},
     npcs = {},
     doors = {
-      { x = 6, y = 9, target_map = "adolescent_nexus", target_x = 14, target_y = 9 },
+      { x = 6, y = 9, target_map = "adolescent_nexus", target_x = 14, target_y = 9,
+        requires_not_overloaded = true },
     },
   },
 
@@ -588,7 +592,8 @@ local RAW_MAPS = {
       },
     },
     doors = {
-      { x = 6, y = 8, target_map = "adolescent_nexus", target_x = 2, target_y = 4 },
+      { x = 6, y = 8, target_map = "adolescent_nexus", target_x = 2, target_y = 4,
+        requires_not_overloaded = true },
     },
   },
 
@@ -666,10 +671,14 @@ local RAW_MAPS = {
     npcs = {},
     doors = {
       { x = 8, y = 11, target_map = "adult_bedroom", target_x = 6, target_y = 2, label = "出租屋" },
-      { x = 2, y = 7, target_map = "subway_loop", target_x = 7, target_y = 4, label = "末班电车" },
-      { x = 14, y = 7, target_map = "cubicle_sea", target_x = 6, target_y = 8, label = "格子间" },
-      { x = 2, y = 3, target_map = "convenience_store", target_x = 6, target_y = 7, label = "凌晨便利店" },
-      { x = 14, y = 3, target_map = "gray_snow_street", target_x = 6, target_y = 8, label = "灰雪街道" },
+      { x = 2, y = 7, target_map = "subway_loop", target_x = 7, target_y = 4, label = "末班电车",
+        requires_not_overloaded = true },
+      { x = 14, y = 7, target_map = "cubicle_sea", target_x = 6, target_y = 8, label = "格子间",
+        requires_not_overloaded = true },
+      { x = 2, y = 3, target_map = "convenience_store", target_x = 6, target_y = 7, label = "凌晨便利店",
+        requires_not_overloaded = true },
+      { x = 14, y = 3, target_map = "gray_snow_street", target_x = 6, target_y = 8, label = "灰雪街道",
+        requires_not_overloaded = true },
       { x = 8, y = 1, action = "enter_final_night_door", label = "除夕的门", requires_not_overloaded = true },
     },
   },

@@ -114,6 +114,7 @@ function game.new(args)
     title_cursor = 1,
     focus_paused = false,
     active_ending_id = nil,
+    ending_in_progress = false,
 
     map = nil,
     return_nexus = "adolescent_nexus",
@@ -207,7 +208,7 @@ function game.new(args)
   end
 
   function g:save_suspend_now()
-    if self.screen ~= "play" or not self.map or self.map.realm == "morning" then
+    if self.screen ~= "play" or self.ending_in_progress or not self.map or self.map.realm == "morning" then
       return
     end
     self.store:save_suspend({
@@ -295,6 +296,7 @@ function game.new(args)
     self.store:clear_diary()
     self.store:reset_run_ledger()
     self.active_ending_id = nil
+    self.ending_in_progress = false
     self.screen = "play"
     self:load_map("apartment")
   end
@@ -308,13 +310,20 @@ function game.new(args)
     local ledger = self.store:load_ledger()
     self.hs = hand_state_mod.new(items_data.CATALOG)
     self.hs:load_snapshot(snap.hand, ledger)
+    self.ending_in_progress = false
     self.screen = "play"
-    self:load_map(snap.map_id, nil, nil, false)
-    if snap.px and snap.py then
+    local target_map = snap.map_id
+    local m = maps_data.get(target_map)
+    if (m.realm == "dream_childhood" and self.hs.act >= 2)
+        or (m.realm == "dream_adolescence" and self.hs.act >= 3) then
+      target_map = "apartment"
+    end
+    self:load_map(target_map, nil, nil, false)
+    if target_map == snap.map_id and snap.px and snap.py then
       self.px = snap.px
       self.py = snap.py
+      self.dir = snap.dir or "down"
     end
-    self.dir = snap.dir or "down"
   end
 
   function g:get_title_options()
@@ -380,6 +389,26 @@ function game.new(args)
     end
   end
 
+  --- Shared NPC facing lookup: exact facing tile for static NPCs, gentle tolerance for patrolling NPCs.
+  function g:find_facing_npc(fx, fy)
+    local fcx = (fx - 1) * TILE + 8
+    local fcy = (fy - 1) * TILE + 8
+    for _, npc in ipairs(self.npcs) do
+      if npc.patrol then
+        if math.abs(npc.y - fcy) <= 10 and math.abs(npc.x - fcx) <= 14 then
+          return npc
+        end
+      else
+        local nx = math.floor(npc.x / TILE) + 1
+        local ny = math.floor(npc.y / TILE) + 1
+        if nx == fx and ny == fy then
+          return npc
+        end
+      end
+    end
+    return nil
+  end
+
   --- Compute quiet bottom-right facing cue so doors, independent ruins, and objects never feel blind.
   function g:get_facing_hint()
     local m = self.map
@@ -425,34 +454,36 @@ function game.new(args)
       end
     end
 
-    for _, npc in ipairs(self.npcs) do
-      local nx = math.floor(npc.x / TILE) + 1
-      local ny = math.floor(npc.y / TILE) + 1
-      if math.abs(nx - fx) <= 1 and math.abs(ny - fy) <= 1 then
-        return npc.label or "靠近"
-      end
-    end
-
     for _, it in ipairs(m.interact_tiles or {}) do
       if it.x == fx and it.y == fy then
         return it.label or "查看"
       end
     end
+
+    local npc = self:find_facing_npc(fx, fy)
+    if npc then
+      return npc.label or "靠近"
+    end
     return nil
   end
 
   function g:trigger_ending(ending_id)
+    if self.ending_in_progress or self.transition then
+      return
+    end
     local meta = assert(endings_data.META[ending_id], "Unknown ending: " .. tostring(ending_id))
+    self.ending_in_progress = true
     self.active_ending_id = ending_id
-    self.store:record_ending_mark(ending_id)
-    self.store:clear_suspend()
-    self.store:clear_diary()
     local seq = endings_data.build_sequence(ending_id, self.hs)
     self:fade_to(function()
       self:load_map("apartment_morning", 6, 5, true)
       self.aud:play_bgm(meta.bgm)
       self.aud:set_room_ambient(nil)
       self.ui:open_dialogue(seq, function()
+        self.store:record_ending_mark(ending_id)
+        self.store:clear_suspend()
+        self.store:clear_diary()
+        self.ending_in_progress = false
         self.screen = "ending_card"
       end)
     end)
@@ -519,6 +550,7 @@ function game.new(args)
             dir = self.dir,
             hand = self.hs:to_snapshot(),
           })
+          self:save_suspend_now()
           self.ui:show_toast("已写进梦日记。")
           self.ui:open_dialogue({ nr.diary_saved })
         end
@@ -555,10 +587,17 @@ function game.new(args)
       local bag = self.hs:get_held_ids()
       if self.hs.night == 1 then
         self.aud:play_sfx("sfx_door_locked", 0.55)
-        self.ui:open_dialogue({
-          "门缝里透着微弱的白光，今夜还推不动。",
-          "夏夜的风吹过走廊。回和室的被褥边躺下，就能醒来。",
-        })
+        if #bag < 2 then
+          self.ui:open_dialogue({
+            "门缝里透着微弱的白光，今夜还推不动。",
+            "门厅两侧的房间里，好像还留着几样熟悉的东西。",
+          })
+        else
+          self.ui:open_dialogue({
+            "门缝里透着微弱的白光，今夜还推不动。",
+            "夏夜的风吹过走廊。回和室的被褥边躺下，就能醒来。",
+          })
+        end
       elseif not self.hs.flags.touched_farewell or #bag < 4 then
         self.aud:play_sfx("sfx_door_locked", 0.65)
         self.ui:open_dialogue({
@@ -572,16 +611,20 @@ function game.new(args)
           bag,
           self.hs,
           function(chosen)
-            local ok, left_behind = self.hs:pass_door_1(chosen, items_data.CHILDHOOD_IDS)
-            if ok then
-              self.store:record_door_passed("door_1", left_behind)
-              self:fade_to(function()
+            if self.transition then
+              return
+            end
+            self:fade_to(function()
+              local ok, left_behind = self.hs:pass_door_1(chosen, items_data.CHILDHOOD_IDS)
+              if ok then
+                self.store:record_door_passed("door_1", left_behind)
+                self.store:clear_diary()
                 self:load_map("apartment")
                 self.ui:open_dialogue({
                   "醒来时天又黑了。窗外已经是十二月二十七日。",
                 })
-              end)
-            end
+              end
+            end)
           end
         )
       end
@@ -592,10 +635,18 @@ function game.new(args)
         self.hs.flags.found_father_note = true
         self.hs:discover_act2_item("father_note")
         self.aud:play_sfx("sfx_pickup", 0.7)
+        self:save_suspend_now()
         self.ui:open_dialogue({
           "书桌上压着一张父亲留下的浅黄色便签。",
           "上面写着工整的一行字：「热一下再吃，早点睡。」",
-        })
+        }, function()
+          if self.hs:is_overloaded() then
+            self:open_hand_manage_prompt(
+              string.format("手心满了 (%d / 3)", #self.hs:get_held_ids()),
+              "手里握得太满了，选择一件放下来腾出位置。"
+            )
+          end
+        end)
       else
         self.ui:open_dialogue({ "浅黄色的便签安静地压在练习册角下。" })
       end
@@ -604,9 +655,17 @@ function game.new(args)
         self.hs.flags.found_half_earphone = true
         self.hs:discover_act2_item("half_earphone")
         self.aud:play_sfx("sfx_pickup", 0.7)
+        self:save_suspend_now()
         self.ui:open_dialogue({
           "护栏边放着同桌留下的半副白色耳机，耳机线微微打着卷。",
-        })
+        }, function()
+          if self.hs:is_overloaded() then
+            self:open_hand_manage_prompt(
+              string.format("手心满了 (%d / 3)", #self.hs:get_held_ids()),
+              "手里握得太满了，选择一件放下来腾出位置。"
+            )
+          end
+        end)
       else
         self.ui:open_dialogue({ "铁丝网边吹来微凉的傍晚风。" })
       end
@@ -666,16 +725,20 @@ function game.new(args)
           cands,
           self.hs,
           function(chosen)
-            local ok, left_behind = self.hs:pass_door_2(chosen, items_data.ACT2_NONFORCED_IDS)
-            if ok then
-              self.store:record_door_passed("door_2", left_behind)
-              self:fade_to(function()
+            if self.transition then
+              return
+            end
+            self:fade_to(function()
+              local ok, left_behind = self.hs:pass_door_2(chosen, items_data.ACT2_NONFORCED_IDS)
+              if ok then
+                self.store:record_door_passed("door_2", left_behind)
+                self.store:clear_diary()
                 self:load_map("apartment")
                 self.ui:open_dialogue({
                   "醒来时已是十二月二十九日。窗外的天灰白一片。",
                 })
-              end)
-            end
+              end
+            end)
           end
         )
       end
@@ -795,9 +858,12 @@ function game.new(args)
         self.aud:play_sfx("sfx_door_locked", 0.65)
         self.ui:open_dialogue({ "换乘通道尽头传来末班电车进站的声音。" })
       else
-        self.hs.night = 7
+        if self.transition then
+          return
+        end
         self.aud:play_sfx("sfx_bell", 0.7)
         self:fade_to(function()
+          self.hs.night = 7
           self:load_map("apartment")
           self.ui:open_dialogue({
             "十二月三十一日，大晦日。",
@@ -901,7 +967,14 @@ function game.new(args)
               self.ui:open_dialogue({
                 "捡起了「" .. form.name .. "」。",
                 form.desc,
-              })
+              }, function()
+                if self.hs:is_overloaded() then
+                  self:open_hand_manage_prompt(
+                    string.format("手心满了 (%d / 3)", #self.hs:get_held_ids()),
+                    "手里握得太满了，选择一件放下来腾出位置。"
+                  )
+                end
+              end)
               return
             end
           end
@@ -934,34 +1007,20 @@ function game.new(args)
           })
           return
         end
-        if d.action then
-          self:handle_action(d.action)
-          return
-        elseif d.requires_not_overloaded and not self.hs:can_pass_doors() then
+        if d.requires_not_overloaded and not self.hs:can_pass_doors() then
           self.aud:play_sfx("sfx_door_locked", 0.7)
           self.ui:open_dialogue({ "手里抓得太满了，腾不出手推开门。" }, function()
             self:open_hand_manage_prompt("手心满了", "必须先放下一件可以放下的东西。")
           end)
+          return
+        elseif d.action then
+          self:handle_action(d.action)
           return
         elseif d.target_map then
           self.aud:play_sfx("sfx_door_open", 0.65)
           self:fade_to(function()
             self:load_map(d.target_map, d.target_x, d.target_y)
           end)
-          return
-        end
-      end
-    end
-
-    for _, npc in ipairs(self.npcs) do
-      local nx = math.floor(npc.x / TILE) + 1
-      local ny = math.floor(npc.y / TILE) + 1
-      if math.abs(nx - fx) <= 1 and math.abs(ny - fy) <= 1 then
-        if npc.action then
-          self:handle_action(npc.action)
-          return
-        elseif npc.text then
-          self.ui:open_dialogue(npc.text)
           return
         end
       end
@@ -974,6 +1033,17 @@ function game.new(args)
         elseif it.text then
           self.ui:open_dialogue(it.text)
         end
+        return
+      end
+    end
+
+    local npc = self:find_facing_npc(fx, fy)
+    if npc then
+      if npc.action then
+        self:handle_action(npc.action)
+        return
+      elseif npc.text then
+        self.ui:open_dialogue(npc.text)
         return
       end
     end
@@ -1404,9 +1474,13 @@ function game.new(args)
         end
       end
     elseif self.screen == "play" then
+      local ui_was_blocking = self.ui:is_blocking()
       self.ui:update(clamped_dt, self.inp, function(sfx_id, vol, pitch)
         self.aud:play_sfx(sfx_id, vol, pitch)
       end)
+      if ui_was_blocking then
+        self.inp:begin_frame()
+      end
       self:update_world(clamped_dt)
     elseif self.screen == "ending_card" then
       self.aud:update(clamped_dt, nil)

@@ -110,7 +110,7 @@ function hand_state.new(catalog)
     return true
   end
 
-  --- Discover an Act 2 keepsake (available immediately if hand has room, and selectable at Door 2).
+  --- Discover an Act 2 keepsake (enters hand immediately, pushing to 4/3 if full so player chooses what to keep).
   function st:discover_act2_item(item_id)
     assert(self.catalog[item_id], "unknown item_id: " .. tostring(item_id))
     if self.act ~= 2 or self.doors_passed.door_2 then
@@ -119,8 +119,11 @@ function hand_state.new(catalog)
     if not list_index_of(self.act2_found, item_id) then
       self.act2_found[#self.act2_found + 1] = item_id
     end
-    if not list_index_of(self.hand, item_id) and #self.hand < hand_state.MAX_HAND then
+    if not list_index_of(self.hand, item_id) then
       self.hand[#self.hand + 1] = item_id
+      if self.active_index == 0 then
+        self.active_index = #self.hand
+      end
     end
     return true
   end
@@ -131,14 +134,14 @@ function hand_state.new(catalog)
     local seen = {}
     for _, id in ipairs(self.hand) do
       local def = self.catalog[id]
-      if def and not def.forced and not seen[id] then
+      if def and not def.forced and not self.ruins[id] and not seen[id] then
         seen[id] = true
         out[#out + 1] = id
       end
     end
     for _, id in ipairs(self.act2_found) do
       local def = self.catalog[id]
-      if def and not def.forced and not seen[id] then
+      if def and not def.forced and not self.ruins[id] and not seen[id] then
         seen[id] = true
         out[#out + 1] = id
       end
@@ -454,6 +457,52 @@ function hand_state.new(catalog)
           self.ruins[item_id] = true
         end
       end
+
+      local function filter_out_ruins(list)
+        local kept = {}
+        for i = 1, #list do
+          if not self.ruins[list[i]] then
+            kept[#kept + 1] = list[i]
+          end
+        end
+        return kept
+      end
+      self.bag = filter_out_ruins(self.bag)
+      self.hand = filter_out_ruins(self.hand)
+      self.act2_found = filter_out_ruins(self.act2_found)
+
+      if self.doors_passed.door_2 then
+        if self.act < 3 then
+          self.act = 3
+        end
+        if self.night < 5 then
+          self.night = 5
+        end
+        self.forced_locked.report_card = nil
+        local rc_idx = list_index_of(self.hand, "report_card")
+        if rc_idx then
+          table.remove(self.hand, rc_idx)
+        end
+      elseif self.doors_passed.door_1 then
+        if self.act < 2 then
+          self.act = 2
+        end
+        if self.night < 3 then
+          self.night = 3
+        end
+        if #self.hand == 0 and #self.bag > 0 then
+          for i = 1, math.min(hand_state.MAX_HAND, #self.bag) do
+            self.hand[#self.hand + 1] = self.bag[i]
+          end
+        end
+      end
+    end
+
+    local cur = current_list(self)
+    if self.active_index > #cur then
+      self.active_index = #cur
+    elseif self.active_index < 0 then
+      self.active_index = 0
     end
     self.is_sitting = false
     self.is_burying_face = false
