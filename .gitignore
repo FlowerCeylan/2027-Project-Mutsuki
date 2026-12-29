@@ -1,0 +1,12 @@
+# Build outputs and packaged artifacts
+build/
+dist/
+*.love
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~
+__pycache__/
+*.pyc
