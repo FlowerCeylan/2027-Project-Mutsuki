@@ -1,0 +1,731 @@
+-- Classic early RPG Maker double-bordered pixel UI on the 640x480 logical UI canvas.
+-- Uses bundled Fusion Pixel 12px (OFL-1.1) with mono hinting + P0 CJK Kinsoku wrapping.
+local cjk_wrap = require("src.core.cjk_wrap")
+local utf8_util = require("src.core.utf8_util")
+
+local retro_ui = {}
+
+local FONT_PATH = "assets/fonts/fusion-pixel/fusion-pixel-12px-proportional-zh_hans.otf"
+
+local function draw_frame(x, y, w, h, border_col)
+  local bc = border_col or { 0.80, 0.82, 0.87, 1.0 }
+  love.graphics.setColor(0.055, 0.063, 0.098, 0.94)
+  love.graphics.rectangle("fill", x, y, w, h)
+  love.graphics.setColor(0.28, 0.31, 0.40, 1.0)
+  love.graphics.rectangle("line", x + 1, y + 1, w - 2, h - 2)
+  love.graphics.setColor(bc[1], bc[2], bc[3], bc[4] or 1.0)
+  love.graphics.rectangle("line", x + 4, y + 4, w - 8, h - 8)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function retro_ui.new(items_image)
+  local font_main = love.graphics.newFont(FONT_PATH, 24, "mono")
+  local font_small = love.graphics.newFont(FONT_PATH, 12, "mono")
+  font_main:setFilter("nearest", "nearest")
+  font_small:setFilter("nearest", "nearest")
+
+  local item_quads = {}
+  if items_image then
+    local iw, ih = items_image:getDimensions()
+    for row = 0, 1 do
+      item_quads[row] = {}
+      for col = 0, 5 do
+        item_quads[row][col] = love.graphics.newQuad(col * 16, row * 16, 16, 16, iw, ih)
+      end
+    end
+  end
+
+  local ui = {
+    font_main = font_main,
+    font_small = font_small,
+    items_image = items_image,
+    item_quads = item_quads,
+    -- Dialogue queue state
+    dialogue = nil,
+    -- Choice menu state
+    choice = nil,
+    -- Modal state ("door1" | "squeeze" | "pause" | nil)
+    modal = nil,
+    -- Subtle location banner timer
+    banner_text = nil,
+    banner_timer = 0,
+    -- Subtle toast (e.g. volume change / diary saved)
+    toast_text = nil,
+    toast_timer = 0,
+  }
+
+  local function measure_main(s)
+    return ui.font_main:getWidth(s)
+  end
+
+  local function measure_small(s)
+    return ui.font_small:getWidth(s)
+  end
+
+  function ui:is_blocking()
+    return self.dialogue ~= nil or self.choice ~= nil or self.modal ~= nil
+  end
+
+  function ui:show_banner(text)
+    self.banner_text = text
+    self.banner_timer = 2.6
+  end
+
+  function ui:show_toast(text)
+    self.toast_text = text
+    self.toast_timer = 1.8
+  end
+
+  function ui:open_dialogue(lines, on_done)
+    if not lines or #lines == 0 then
+      if on_done then
+        on_done()
+      end
+      return
+    end
+    local pages = {}
+    for i = 1, #lines do
+      local wrapped = cjk_wrap.wrap(lines[i], 552, measure_main)
+      pages[#pages + 1] = {
+        lines = wrapped,
+        total_chars = utf8_util.len(table.concat(wrapped)),
+      }
+    end
+    self.dialogue = {
+      pages = pages,
+      page_idx = 1,
+      shown_chars = 0,
+      char_acc = 0,
+      on_done = on_done,
+    }
+  end
+
+  function ui:open_choice(prompt, options, on_select, allow_cancel)
+    self.choice = {
+      prompt = prompt,
+      options = options,
+      idx = 1,
+      on_select = on_select,
+      allow_cancel = allow_cancel ~= false,
+    }
+  end
+
+  function ui:open_door1_modal(bag_ids, hand_st, on_confirm)
+    self.modal = {
+      kind = "door1",
+      bag_ids = bag_ids,
+      hand_st = hand_st,
+      selected = {},
+      cursor = 1,
+      on_confirm = on_confirm,
+    }
+  end
+
+  function ui:open_squeeze_modal(hand_st, on_drop)
+    self.modal = {
+      kind = "squeeze",
+      hand_st = hand_st,
+      cursor = 1,
+      on_drop = on_drop,
+    }
+  end
+
+  function ui:open_pause_modal(entries, on_close)
+    self.modal = {
+      kind = "pause",
+      entries = entries,
+      cursor = 1,
+      on_close = on_close,
+    }
+  end
+
+  function ui:close_modal()
+    self.modal = nil
+  end
+
+  function ui:update(dt, inp, sfx_fn)
+    if self.banner_timer > 0 then
+      self.banner_timer = math.max(0, self.banner_timer - dt)
+    end
+    if self.toast_timer > 0 then
+      self.toast_timer = math.max(0, self.toast_timer - dt)
+    end
+
+    -- 1. Active dialogue box
+    if self.dialogue then
+      local dlg = self.dialogue
+      local page = dlg.pages[dlg.page_idx]
+      if dlg.shown_chars < page.total_chars then
+        dlg.char_acc = dlg.char_acc + dt * 34
+        local step = math.floor(dlg.char_acc)
+        if step > 0 then
+          dlg.char_acc = dlg.char_acc - step
+          dlg.shown_chars = math.min(page.total_chars, dlg.shown_chars + step)
+        end
+      end
+      if inp:was_pressed("confirm") or inp:was_pressed("cancel") then
+        if dlg.shown_chars < page.total_chars then
+          dlg.shown_chars = page.total_chars
+        else
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.45)
+          end
+          if dlg.page_idx < #dlg.pages then
+            dlg.page_idx = dlg.page_idx + 1
+            dlg.shown_chars = 0
+            dlg.char_acc = 0
+          else
+            local cb = dlg.on_done
+            self.dialogue = nil
+            if cb then
+              cb()
+            end
+          end
+        end
+      end
+      return
+    end
+
+    -- 2. Active choice menu
+    if self.choice then
+      local ch = self.choice
+      if inp:was_pressed("up") then
+        ch.idx = ((ch.idx - 2) % #ch.options) + 1
+        if sfx_fn then
+          sfx_fn("sfx_ui_move", 0.5)
+        end
+      elseif inp:was_pressed("down") then
+        ch.idx = (ch.idx % #ch.options) + 1
+        if sfx_fn then
+          sfx_fn("sfx_ui_move", 0.5)
+        end
+      elseif inp:was_pressed("confirm") then
+        local picked = ch.options[ch.idx]
+        local cb = ch.on_select
+        self.choice = nil
+        if sfx_fn then
+          sfx_fn("sfx_ui_confirm", 0.6)
+        end
+        if cb then
+          cb(picked)
+        end
+      elseif inp:was_pressed("cancel") and ch.allow_cancel then
+        self.choice = nil
+        if sfx_fn then
+          sfx_fn("sfx_ui_move", 0.4)
+        end
+      end
+      return
+    end
+
+    -- 3. Active modal
+    if self.modal then
+      local m = self.modal
+      if m.kind == "door1" then
+        local count = #m.bag_ids
+        local selected_count = 0
+        for _, v in pairs(m.selected) do
+          if v then
+            selected_count = selected_count + 1
+          end
+        end
+        local rows = count + 1 -- last row = confirm button
+        if inp:was_pressed("up") then
+          m.cursor = ((m.cursor - 2) % rows) + 1
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.5)
+          end
+        elseif inp:was_pressed("down") then
+          m.cursor = (m.cursor % rows) + 1
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.5)
+          end
+        elseif inp:was_pressed("cancel") then
+          self.modal = nil
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.45)
+          end
+        elseif inp:was_pressed("confirm") then
+          if m.cursor <= count then
+            local id = m.bag_ids[m.cursor]
+            if m.selected[id] then
+              m.selected[id] = nil
+              if sfx_fn then
+                sfx_fn("sfx_ui_move", 0.5)
+              end
+            elseif selected_count < 3 then
+              m.selected[id] = true
+              if sfx_fn then
+                sfx_fn("sfx_ui_confirm", 0.55)
+              end
+            end
+          elseif selected_count == 3 then
+            local chosen = {}
+            for _, id in ipairs(m.bag_ids) do
+              if m.selected[id] then
+                chosen[#chosen + 1] = id
+              end
+            end
+            local cb = m.on_confirm
+            self.modal = nil
+            if sfx_fn then
+              sfx_fn("sfx_door_open", 0.75)
+            end
+            if cb then
+              cb(chosen)
+            end
+          end
+        end
+      elseif m.kind == "squeeze" then
+        local list = m.hand_st:get_held_ids()
+        if inp:was_pressed("up") then
+          m.cursor = ((m.cursor - 2) % #list) + 1
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.5)
+          end
+        elseif inp:was_pressed("down") then
+          m.cursor = (m.cursor % #list) + 1
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.5)
+          end
+        elseif inp:was_pressed("cancel") then
+          self.modal = nil
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.4)
+          end
+        elseif inp:was_pressed("confirm") then
+          local id = list[m.cursor]
+          if m.hand_st.forced_locked[id] then
+            if sfx_fn then
+              sfx_fn("sfx_door_locked", 0.65)
+            end
+            self:show_toast("「成绩单」暂时放不下。")
+          else
+            local cb = m.on_drop
+            self.modal = nil
+            if sfx_fn then
+              sfx_fn("sfx_sit", 0.75)
+            end
+            if cb then
+              cb(id)
+            end
+          end
+        end
+      elseif m.kind == "pause" then
+        local entries = m.entries
+        if inp:was_pressed("up") then
+          m.cursor = ((m.cursor - 2) % #entries) + 1
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.5)
+          end
+        elseif inp:was_pressed("down") then
+          m.cursor = (m.cursor % #entries) + 1
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.5)
+          end
+        elseif inp:was_pressed("left") and entries[m.cursor].on_left then
+          entries[m.cursor].on_left()
+        elseif inp:was_pressed("right") and entries[m.cursor].on_right then
+          entries[m.cursor].on_right()
+        elseif inp:was_pressed("confirm") and entries[m.cursor].on_confirm then
+          if sfx_fn then
+            sfx_fn("sfx_ui_confirm", 0.55)
+          end
+          entries[m.cursor].on_confirm()
+        elseif inp:was_pressed("cancel") then
+          local cb = m.on_close
+          self.modal = nil
+          if sfx_fn then
+            sfx_fn("sfx_ui_move", 0.45)
+          end
+          if cb then
+            cb()
+          end
+        end
+      end
+    end
+  end
+
+  function ui:draw_icon(icon_col, icon_row, x, y, scale)
+    if not self.items_image or not self.item_quads[icon_row] then
+      return
+    end
+    local q = self.item_quads[icon_row][icon_col]
+    if q then
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(self.items_image, q, x, y, 0, scale or 2, scale or 2)
+    end
+  end
+
+  --- Draw unobtrusive top-left Hand Strip & gentle bottom control cue.
+  function ui:draw_hud(hand_st, realm)
+    if realm == "reality" then
+      -- Minimal quiet clock/hint in reality room.
+      love.graphics.setFont(self.font_small)
+      love.graphics.setColor(0.72, 0.75, 0.82, 0.78)
+      love.graphics.print("12月26日 · 夜二", 18, 16)
+      local cue = hand_st.is_burying_face and "把脸埋在枕头里……  （按任意键起身）"
+        or (hand_st.is_sitting and "坐着休息中  （按 C 或方向键起身）"
+        or "Z 调查   C 坐下   Esc 菜单   F4 全屏")
+      love.graphics.print(cue, 18, 456)
+      love.graphics.setColor(1, 1, 1, 1)
+      return
+    end
+
+    local held = hand_st:get_held_ids()
+    local active_id = hand_st:get_active_item_id()
+    local overloaded = hand_st:is_overloaded()
+    local slot_count = math.max(3, #held)
+
+    -- Subtle hand slots in top-left corner
+    local sx, sy = 16, 14
+    for i = 1, slot_count do
+      local bx = sx + (i - 1) * 42
+      local id = held[i]
+      local is_active = (id ~= nil and id == active_id)
+      love.graphics.setColor(0.06, 0.07, 0.11, 0.82)
+      love.graphics.rectangle("fill", bx, sy, 36, 36)
+      if overloaded and i == 4 then
+        love.graphics.setColor(0.82, 0.38, 0.42, 0.95)
+      elseif is_active then
+        love.graphics.setColor(0.92, 0.86, 0.72, 1.0)
+      else
+        love.graphics.setColor(0.36, 0.40, 0.50, 0.85)
+      end
+      love.graphics.rectangle("line", bx, sy, 36, 36)
+      if id then
+        local form = hand_st:get_item_form(id)
+        if form then
+          self:draw_icon(form.icon_col, form.icon_row, bx + 2, sy + 2, 2)
+        end
+      end
+    end
+
+    love.graphics.setFont(self.font_small)
+    local status_text
+    local status_col
+    if overloaded then
+      status_text = "手心满了 (4/3) · 按 Esc 放下一件"
+      status_col = { 0.94, 0.56, 0.58, 0.96 }
+    elseif active_id then
+      local form = hand_st:get_item_form(active_id)
+      status_text = "手心：" .. (form and form.name or "")
+      status_col = { 0.90, 0.87, 0.79, 0.94 }
+    else
+      status_text = "手心：空手"
+      status_col = { 0.68, 0.72, 0.80, 0.85 }
+    end
+    local stw = self.font_small:getWidth(status_text)
+    love.graphics.setColor(0.055, 0.063, 0.098, 0.80)
+    love.graphics.rectangle("fill", sx - 4, sy + 39, stw + 8, 18)
+    love.graphics.setColor(status_col[1], status_col[2], status_col[3], status_col[4])
+    love.graphics.print(status_text, sx, sy + 42)
+
+    -- Quiet bottom control strip
+    love.graphics.setColor(0.68, 0.71, 0.78, 0.72)
+    local hint = hand_st.is_sitting
+      and "安静地坐着  （按 C 或移动起身）"
+      or "Z 调查   Q/E 切换心象   C 坐下   Esc 菜单"
+    love.graphics.print(hint, 18, 456)
+    love.graphics.setColor(1, 1, 1, 1)
+  end
+
+  function ui:draw_overlays()
+    -- Location banner (top-right, quiet fade)
+    if self.banner_timer > 0 and self.banner_text then
+      local alpha = math.min(1.0, self.banner_timer * 1.4)
+      love.graphics.setFont(self.font_small)
+      local tw = self.font_small:getWidth(self.banner_text)
+      love.graphics.setColor(0.055, 0.063, 0.098, 0.78 * alpha)
+      love.graphics.rectangle("fill", 622 - tw - 16, 14, tw + 16, 22)
+      love.graphics.setColor(0.86, 0.85, 0.80, alpha)
+      love.graphics.print(self.banner_text, 622 - tw - 8, 19)
+    end
+
+    -- Toast (bottom-right)
+    if self.toast_timer > 0 and self.toast_text then
+      local alpha = math.min(1.0, self.toast_timer * 1.5)
+      love.graphics.setFont(self.font_small)
+      local tw = self.font_small:getWidth(self.toast_text)
+      love.graphics.setColor(0.055, 0.063, 0.098, 0.86 * alpha)
+      love.graphics.rectangle("fill", 622 - tw - 16, 448, tw + 16, 22)
+      love.graphics.setColor(0.92, 0.88, 0.76, alpha)
+      love.graphics.print(self.toast_text, 622 - tw - 8, 453)
+    end
+
+    -- Dialogue box
+    if self.dialogue then
+      local dlg = self.dialogue
+      local page = dlg.pages[dlg.page_idx]
+      draw_frame(24, 336, 592, 124)
+      love.graphics.setFont(self.font_main)
+      love.graphics.setColor(0.93, 0.91, 0.87, 1.0)
+      local rem = dlg.shown_chars
+      for i = 1, #page.lines do
+        local line = page.lines[i]
+        local llen = utf8_util.len(line)
+        if rem <= 0 then
+          break
+        end
+        local slice = (rem >= llen) and line or utf8_util.sub(line, 1, rem)
+        love.graphics.print(slice, 44, 354 + (i - 1) * 32)
+        rem = rem - llen
+      end
+      if dlg.shown_chars >= page.total_chars then
+        love.graphics.setFont(self.font_small)
+        love.graphics.setColor(0.84, 0.80, 0.68, 0.85)
+        love.graphics.print("▼", 594, 438)
+      end
+    end
+
+    -- Choice menu
+    if self.choice then
+      local ch = self.choice
+      local box_h = 54 + #ch.options * 34
+      local box_y = math.floor((480 - box_h) / 2)
+      draw_frame(120, box_y, 400, box_h)
+      love.graphics.setFont(self.font_small)
+      love.graphics.setColor(0.75, 0.77, 0.83, 1.0)
+      love.graphics.print(ch.prompt or "", 142, box_y + 16)
+      love.graphics.setFont(self.font_main)
+      for i, opt in ipairs(ch.options) do
+        local oy = box_y + 42 + (i - 1) * 34
+        if i == ch.idx then
+          love.graphics.setColor(0.96, 0.91, 0.76, 1.0)
+          love.graphics.print("▸ " .. opt.label, 140, oy)
+        else
+          love.graphics.setColor(0.76, 0.78, 0.84, 1.0)
+          love.graphics.print("  " .. opt.label, 140, oy)
+        end
+      end
+    end
+
+    -- Modals
+    if self.modal then
+      local m = self.modal
+      if m.kind == "door1" then
+        draw_frame(64, 48, 512, 384)
+        local sel_n = 0
+        for _, v in pairs(m.selected) do
+          if v then
+            sel_n = sel_n + 1
+          end
+        end
+        love.graphics.setFont(self.font_main)
+        love.graphics.setColor(0.95, 0.92, 0.85, 1.0)
+        love.graphics.print("第一扇门 · 只能带走三样", 88, 68)
+        love.graphics.setFont(self.font_small)
+        love.graphics.setColor(0.74, 0.77, 0.84, 1.0)
+        love.graphics.print(
+          string.format("已选 %d / 3   （留下的东西会在以后的梦里成为再也拿不回来的遗址）", sel_n),
+          88, 102
+        )
+
+        for i, id in ipairs(m.bag_ids) do
+          local form = m.hand_st:get_item_form(id)
+          local ry = 132 + (i - 1) * 44
+          local is_cur = (m.cursor == i)
+          local is_sel = (m.selected[id] == true)
+          if is_cur then
+            love.graphics.setColor(0.18, 0.21, 0.30, 0.9)
+            love.graphics.rectangle("fill", 84, ry - 4, 472, 40)
+          end
+          self:draw_icon(form.icon_col, form.icon_row, 92, ry, 2)
+          love.graphics.setFont(self.font_main)
+          love.graphics.setColor(is_sel and 0.96 or 0.78, is_sel and 0.90 or 0.80, is_sel and 0.72 or 0.86, 1.0)
+          local mark = is_sel and "[带走] " or "[留下] "
+          love.graphics.print(mark .. form.name, 132, ry + 4)
+        end
+
+        -- Confirm row
+        local cy = 132 + #m.bag_ids * 44 + 8
+        local can_go = (sel_n == 3)
+        if m.cursor == #m.bag_ids + 1 then
+          love.graphics.setColor(0.20, 0.23, 0.33, 0.95)
+          love.graphics.rectangle("fill", 84, cy - 4, 472, 36)
+        end
+        love.graphics.setFont(self.font_main)
+        if can_go then
+          love.graphics.setColor(0.96, 0.91, 0.74, 1.0)
+          love.graphics.print("▸ 推开第一扇门（不可回头）", 92, cy + 2)
+        else
+          love.graphics.setColor(0.48, 0.51, 0.58, 1.0)
+          love.graphics.print("  请先选满三样东西", 92, cy + 2)
+        end
+      elseif m.kind == "squeeze" then
+        draw_frame(64, 72, 512, 336, { 0.86, 0.48, 0.50, 1.0 })
+        love.graphics.setFont(self.font_main)
+        love.graphics.setColor(0.95, 0.88, 0.86, 1.0)
+        love.graphics.print("手心满了 (4 / 3)", 88, 92)
+        love.graphics.setFont(self.font_small)
+        love.graphics.setColor(0.78, 0.79, 0.84, 1.0)
+        love.graphics.print("「成绩单」挤进了手心。必须亲手放下一件，才能继续往前走。", 88, 126)
+
+        local list = m.hand_st:get_held_ids()
+        for i, id in ipairs(list) do
+          local form = m.hand_st:get_item_form(id)
+          local locked = m.hand_st.forced_locked[id] == true
+          local ry = 158 + (i - 1) * 52
+          if m.cursor == i then
+            love.graphics.setColor(0.18, 0.20, 0.29, 0.92)
+            love.graphics.rectangle("fill", 84, ry - 4, 472, 46)
+          end
+          self:draw_icon(form.icon_col, form.icon_row, 92, ry + 4, 2)
+          love.graphics.setFont(self.font_main)
+          if locked then
+            love.graphics.setColor(0.62, 0.64, 0.70, 1.0)
+            love.graphics.print(form.name .. "  （放不下）", 132, ry + 2)
+          else
+            love.graphics.setColor(0.94, 0.90, 0.80, 1.0)
+            love.graphics.print(form.name .. "  （放下）", 132, ry + 2)
+          end
+          love.graphics.setFont(self.font_small)
+          love.graphics.setColor(0.66, 0.70, 0.78, 1.0)
+          love.graphics.print(form.desc or "", 132, ry + 28)
+        end
+      elseif m.kind == "pause" then
+        local h = 76 + #m.entries * 34
+        local y = math.floor((480 - h) / 2)
+        draw_frame(140, y, 360, h)
+        love.graphics.setFont(self.font_main)
+        love.graphics.setColor(0.92, 0.90, 0.85, 1.0)
+        love.graphics.print("安静停顿", 164, y + 18)
+        for i, ent in ipairs(m.entries) do
+          local ey = y + 54 + (i - 1) * 34
+          local label = type(ent.label) == "function" and ent.label() or ent.label
+          if i == m.cursor then
+            love.graphics.setColor(0.96, 0.91, 0.76, 1.0)
+            love.graphics.print("▸ " .. label, 162, ey)
+          else
+            love.graphics.setColor(0.76, 0.78, 0.84, 1.0)
+            love.graphics.print("  " .. label, 162, ey)
+          end
+        end
+      end
+    end
+
+    love.graphics.setColor(1, 1, 1, 1)
+  end
+
+  --- Draw full-screen calm text screens (Advisory / Title / Slice Curtain + Support Info).
+  function ui:draw_advisory()
+    draw_frame(52, 68, 536, 344)
+    love.graphics.setFont(self.font_main)
+    love.graphics.setColor(0.94, 0.91, 0.84, 1.0)
+    love.graphics.print("开始之前", 80, 96)
+
+    local paragraphs = {
+      "《睦月》是一部安静、克制的剧情向独立作品，涉及失去至亲、成长中的失落与面对生死的思考。",
+      "游戏中不会出现具象的自伤画面或跳吓。在任何地方，你都可以按 C 停下来坐一会儿，也可以随时关闭窗口，进度会自动保留。",
+    }
+    local y = 144
+    for _, p in ipairs(paragraphs) do
+      local lines = cjk_wrap.wrap(p, 480, measure_main)
+      love.graphics.setColor(0.84, 0.85, 0.89, 1.0)
+      for _, line in ipairs(lines) do
+        love.graphics.print(line, 80, y)
+        y = y + 32
+      end
+      y = y + 14
+    end
+
+    love.graphics.setFont(self.font_small)
+    love.graphics.setColor(0.72, 0.75, 0.82, 0.9)
+    love.graphics.print("按 Z / Enter 继续   ·   F4 或 Alt+Enter 切换全屏", 80, 372)
+  end
+
+  function ui:draw_title(cursor, options, ending_marks)
+    love.graphics.setColor(0.055, 0.063, 0.098, 1.0)
+    love.graphics.rectangle("fill", 0, 0, 640, 480)
+
+    -- Quiet diary cover frame
+    draw_frame(140, 56, 360, 210)
+    love.graphics.setFont(self.font_small)
+    love.graphics.setColor(0.66, 0.70, 0.78, 0.85)
+    love.graphics.print("藤原睦月 · 梦日记", 268, 92)
+
+    love.graphics.setFont(self.font_main)
+    love.graphics.setColor(0.95, 0.92, 0.86, 1.0)
+    local title = "睦  月"
+    local tw = self.font_main:getWidth(title)
+    love.graphics.print(title, math.floor(320 - tw / 2), 140)
+
+    love.graphics.setFont(self.font_small)
+    love.graphics.setColor(0.60, 0.64, 0.72, 0.85)
+    local sub = "夜二垂直切片 · Vertical Slice"
+    local sw = self.font_small:getWidth(sub)
+    love.graphics.print(sub, math.floor(320 - sw / 2), 192)
+
+    if ending_marks and ending_marks.slice_dusk then
+      love.graphics.setColor(0.88, 0.78, 0.56, 0.9)
+      local mark = "· 傍晚天台的印记 ·"
+      local mw = self.font_small:getWidth(mark)
+      love.graphics.print(mark, math.floor(320 - mw / 2), 228)
+    end
+
+    -- Menu options
+    love.graphics.setFont(self.font_main)
+    for i, opt in ipairs(options) do
+      local oy = 298 + (i - 1) * 36
+      local text = (i == cursor and "▸ " or "  ") .. opt.label
+      local ow = self.font_main:getWidth(text)
+      if i == cursor then
+        love.graphics.setColor(0.96, 0.91, 0.76, 1.0)
+      else
+        love.graphics.setColor(0.74, 0.77, 0.84, 1.0)
+      end
+      love.graphics.print(text, math.floor(320 - ow / 2), oy)
+    end
+
+    love.graphics.setFont(self.font_small)
+    love.graphics.setColor(0.55, 0.58, 0.66, 0.85)
+    love.graphics.print("方向键/WASD 移动 · Z/Enter 确认 · X/Esc 菜单 · C 坐下 · F4/Alt+Enter 全屏", 92, 452)
+  end
+
+  function ui:draw_curtain(held_names, ruin_names)
+    draw_frame(44, 36, 552, 408)
+    love.graphics.setFont(self.font_main)
+    love.graphics.setColor(0.95, 0.92, 0.85, 1.0)
+    love.graphics.print("夜二垂直切片 · 暂落帷幕", 72, 60)
+
+    love.graphics.setFont(self.font_small)
+    love.graphics.setColor(0.84, 0.85, 0.89, 1.0)
+    local summary = "你带着：" .. (#held_names > 0 and table.concat(held_names, "、") or "（空手）")
+      .. "\n留下的遗址：" .. (#ruin_names > 0 and table.concat(ruin_names, "、") or "（无）")
+    local sy = 104
+    for _, line in ipairs(cjk_wrap.wrap(summary, 496, measure_small)) do
+      love.graphics.print(line, 72, sy)
+      sy = sy + 20
+    end
+
+    -- Localized, verified psychological support resources shown after every ending/slice.
+    love.graphics.setColor(0.32, 0.36, 0.46, 0.9)
+    love.graphics.line(72, 184, 568, 184)
+
+    love.graphics.setColor(0.86, 0.83, 0.76, 1.0)
+    love.graphics.print("如果你正在经历很难独自撑过去的时刻，有人愿意听你说：", 72, 200)
+
+    local help_lines = {
+      "· 中国大陆：全国心理援助热线 12356 / 希望24热线 400-161-9995",
+      "· 日本：よりそいホットライン 0120-279-338 / いのちの電話 0570-783-556",
+      "· 台湾地区：安心专线 1925  |  香港地区：情绪通 18111",
+      "· 北美地区：拨打或短信 988（提供多语种口译支持）",
+      "· 其他地区：findahelpline.com",
+    }
+    local hy = 230
+    love.graphics.setColor(0.76, 0.79, 0.86, 0.95)
+    for _, hl in ipairs(help_lines) do
+      for _, wline in ipairs(cjk_wrap.wrap(hl, 496, measure_small)) do
+        love.graphics.print(wline, 72, hy)
+        hy = hy + 20
+      end
+    end
+
+    love.graphics.setColor(0.88, 0.84, 0.72, 0.95)
+    love.graphics.print("按 Z / Enter 回到标题画面", 72, 408)
+  end
+
+  return ui
+end
+
+return retro_ui
