@@ -1258,9 +1258,8 @@ def build_childhood_bedroom_room():
 
 
 def main():
-    for v in ("adult", "teen", "child"):
-        p = build_mutsuki_sheet(v)
-        print("Built sprite:", p)
+    from build_mutsuki_sprites import build_all_mutsuki_sprites
+    build_all_mutsuki_sprites()
     print("Built apartment:", build_apartment_room(morning=False))
     print("Built apartment_morning:", build_apartment_room(morning=True))
     print("Built childhood_bedroom:", build_childhood_bedroom_room())
