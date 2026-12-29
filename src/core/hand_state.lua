@@ -1,8 +1,8 @@
--- Core state machine for Mutsuki's signature mechanics:
+-- Core state machine for Mutsuki's signature mechanics across all 7 nights (Acts 1-3 + Final Night):
 -- 1. Hand capacity (3 slots) & visible overload squeeze (4/3 forced burdens)
 -- 2. Age-based transformation of carried心象 (Act 1 -> Act 2 -> Act 3)
 -- 3. Perception lens query (changes environment perception, never hard-locks paths)
--- 4. Independent ruin registry for EVERY left-behind or set-down item (never consolidated)
+-- 4. Independent ruin registry for EVERY left-behind or set-down non-forced item (never consolidated)
 -- 5. Sit / Pause Anywhere (zero penalty, zero timer, strictly decoupled from endings)
 local hand_state = {}
 
@@ -18,6 +18,7 @@ local DEFAULT_LENS = {
   reveal_tag = nil,
   rain_softness = 0.0,
   audio_layer = nil,
+  audio_pitch = 1.0,
 }
 
 local function copy_list(list)
@@ -48,23 +49,21 @@ local function list_index_of(list, value)
 end
 
 --- Create a new HandState backed by an item catalog table.
---- Each catalog entry defines:
----   id, act_origin, forced (bool), can_release_in_act (int|nil),
----   forms = { [1]=..., [2]=..., [3]=... } where each form has { name, desc, sprite, lens }.
 function hand_state.new(catalog)
   assert(type(catalog) == "table", "item catalog is required")
 
   local st = {
     catalog = catalog,
-    act = 1,                  -- 1=童年, 2=少年, 3=成年
-    night = 2,                -- Vertical slice opens on Night 2 (Dec 26)
+    act = 1,                  -- 1=童年, 2=少年, 3=成年, 4=终夜(大晦日)
+    night = 1,                -- 1..7 (Dec 25 .. Dec 31)
     bag = {},                 -- Act 1 unlimited childhood pickups (ordered IDs)
+    act2_found = {},          -- Act 2 discovered keepsakes available at Door 2
     hand = {},                -- Active carried items (up to 3 normally, >3 during visible squeeze)
     active_index = 0,         -- 0 = empty-handed / neutral perception, 1..#hand = holding that lens
-    ruins = {},               -- Map<item_id, true>: EVERY left-behind/dropped item gets its own ruin
+    ruins = {},               -- Map<item_id, true>: EVERY left-behind/dropped memory gets its own ruin
     doors_passed = {},        -- Map<door_id, true>: irreversible doors
     forced_locked = {},       -- Map<item_id, true>: currently locked forced items
-    flags = {},               -- Narrative flags (non-judging facts only)
+    flags = {},               -- Non-judging narrative facts only
     -- Strictly decoupled pause/rest states (SPIRITUAL_CORE.md Principle 3)
     is_sitting = false,
     is_burying_face = false,
@@ -90,9 +89,8 @@ function hand_state.new(catalog)
     if not def then
       return nil
     end
-    local target_act = act_override or self.act
-    -- Fall back to nearest earlier act form if an item doesn't define a later act yet.
-    local form = def.forms[target_act] or def.forms[2] or def.forms[1]
+    local target_act = act_override or math.min(3, self.act)
+    local form = def.forms[target_act] or def.forms[3] or def.forms[2] or def.forms[1]
     return form, def
   end
 
@@ -112,8 +110,44 @@ function hand_state.new(catalog)
     return true
   end
 
+  --- Discover an Act 2 keepsake (available immediately if hand has room, and selectable at Door 2).
+  function st:discover_act2_item(item_id)
+    assert(self.catalog[item_id], "unknown item_id: " .. tostring(item_id))
+    if self.act ~= 2 or self.doors_passed.door_2 then
+      return false, "not_in_act2"
+    end
+    if not list_index_of(self.act2_found, item_id) then
+      self.act2_found[#self.act2_found + 1] = item_id
+    end
+    if not list_index_of(self.hand, item_id) and #self.hand < hand_state.MAX_HAND then
+      self.hand[#self.hand + 1] = item_id
+    end
+    return true
+  end
+
+  --- Return all non-forced candidate items eligible for selection at Door 2.
+  function st:get_door2_candidates()
+    local out = {}
+    local seen = {}
+    for _, id in ipairs(self.hand) do
+      local def = self.catalog[id]
+      if def and not def.forced and not seen[id] then
+        seen[id] = true
+        out[#out + 1] = id
+      end
+    end
+    for _, id in ipairs(self.act2_found) do
+      local def = self.catalog[id]
+      if def and not def.forced and not seen[id] then
+        seen[id] = true
+        out[#out + 1] = id
+      end
+    end
+    return out
+  end
+
   --- Cross Door 1: select exactly MAX_HAND (3) childhood items to keep.
-  --- Every other collected item (plus optional `uncollected_ids` from Act 1) becomes an independent ruin.
+  --- Every other childhood item becomes its own dedicated ruin.
   function st:pass_door_1(chosen_ids, all_childhood_ids)
     if self.doors_passed.door_1 then
       return false, "door_1_already_passed"
@@ -141,7 +175,6 @@ function hand_state.new(catalog)
         left_behind[#left_behind + 1] = id
       end
     end
-    -- Also guarantee anything in bag not chosen is marked as a ruin.
     for _, id in ipairs(self.bag) do
       if not chosen_set[id] and not self.ruins[id] then
         self.ruins[id] = true
@@ -154,6 +187,58 @@ function hand_state.new(catalog)
     self.act = 2
     self.night = 3
     self.active_index = 1
+    self.is_sitting = false
+    self.is_burying_face = false
+
+    return true, left_behind
+  end
+
+  --- Cross Door 2 (Adolescence -> Adulthood):
+  --- With `report_card` occupying 1 slot during Door 2, choose up to 2 free memories to bring into Act 3.
+  --- Every unchosen candidate / Act 2 non-forced memory becomes its own independent ruin.
+  function st:pass_door_2(chosen_free_ids, all_act2_nonforced_ids)
+    if self.doors_passed.door_2 then
+      return false, "door_2_already_passed"
+    end
+    local candidates = self:get_door2_candidates()
+    local required = math.min(2, #candidates)
+    if type(chosen_free_ids) ~= "table" or #chosen_free_ids ~= required then
+      return false, "must_choose_exact_two"
+    end
+
+    local chosen_set = {}
+    for _, id in ipairs(chosen_free_ids) do
+      if chosen_set[id] then
+        return false, "duplicate_choice"
+      end
+      if not list_index_of(candidates, id) then
+        return false, "item_not_eligible:" .. tostring(id)
+      end
+      chosen_set[id] = true
+    end
+
+    local left_behind = {}
+    local function mark_ruin(id)
+      local def = self.catalog[id]
+      if def and not def.forced and not chosen_set[id] and not self.ruins[id] then
+        self.ruins[id] = true
+        left_behind[#left_behind + 1] = id
+      end
+    end
+    for _, id in ipairs(candidates) do
+      mark_ruin(id)
+    end
+    for _, id in ipairs(all_act2_nonforced_ids or {}) do
+      mark_ruin(id)
+    end
+
+    -- Enter Act 3 with chosen free memories intact; report_card remains behind with high school.
+    self.forced_locked.report_card = nil
+    self.hand = copy_list(chosen_free_ids)
+    self.doors_passed.door_2 = true
+    self.act = 3
+    self.night = 5
+    self.active_index = (#self.hand > 0) and 1 or 0
     self.is_sitting = false
     self.is_burying_face = false
 
@@ -191,7 +276,7 @@ function hand_state.new(catalog)
     return 1.0
   end
 
-  --- Player chooses an item to set down (e.g., resolving 4/3 overload or freeing space).
+  --- Player chooses an item to set down (resolving 4/3 overload or freeing space).
   --- Forced items cannot be set down until unlocked via `unlock_forced_item`.
   function st:set_down_item(item_id)
     local idx = list_index_of(self.hand, item_id)
@@ -204,8 +289,7 @@ function hand_state.new(catalog)
 
     table.remove(self.hand, idx)
     local def = self.catalog[item_id]
-    -- Every non-forced memory/心象 set down opens its own independent ruin.
-    if def and not def.forced then
+    if def and not def.forced and def.ruin_map then
       self.ruins[item_id] = true
     end
 
@@ -228,7 +312,7 @@ function hand_state.new(catalog)
     return true
   end
 
-  --- Pick up an optional Act 2/3 item (only when hand is below MAX_HAND, or player sets one down first).
+  --- Pick up an optional Act 2/3 item (when hand has room below MAX_HAND).
   function st:pick_up_hand_item(item_id)
     assert(self.catalog[item_id], "unknown item_id: " .. tostring(item_id))
     if list_index_of(self.hand, item_id) then
@@ -238,6 +322,9 @@ function hand_state.new(catalog)
       return false, "hand_full"
     end
     self.hand[#self.hand + 1] = item_id
+    if self.active_index == 0 then
+      self.active_index = #self.hand
+    end
     return true
   end
 
@@ -259,7 +346,7 @@ function hand_state.new(catalog)
   --- Cycle currently active perception lens (includes 0 = neutral / empty hands).
   function st:cycle_active_item(delta)
     local list = current_list(self)
-    local total = #list + 1 -- slot 0 = neutral, 1..#list = held items
+    local total = #list + 1
     local step = delta or 1
     self.active_index = ((self.active_index + step) % total + total) % total
     return self:get_active_item_id()
@@ -332,6 +419,7 @@ function hand_state.new(catalog)
       act = self.act,
       night = self.night,
       bag = copy_list(self.bag),
+      act2_found = copy_list(self.act2_found),
       hand = copy_list(self.hand),
       active_index = self.active_index,
       ruins = copy_set(self.ruins),
@@ -346,15 +434,15 @@ function hand_state.new(catalog)
       return false
     end
     self.act = snap.act or 1
-    self.night = snap.night or 2
+    self.night = snap.night or 1
     self.bag = copy_list(snap.bag or {})
+    self.act2_found = copy_list(snap.act2_found or {})
     self.hand = copy_list(snap.hand or {})
     self.active_index = snap.active_index or 0
     self.ruins = copy_set(snap.ruins or {})
     self.doors_passed = copy_set(snap.doors_passed or {})
     self.forced_locked = copy_set(snap.forced_locked or {})
     self.flags = copy_set(snap.flags or {})
-    -- Enforce irreversible door/left-behind facts from ledger if present.
     if ledger then
       for door_id, passed in pairs(ledger.passed_doors or {}) do
         if passed then

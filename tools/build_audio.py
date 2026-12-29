@@ -251,15 +251,129 @@ def build_sfx():
     add_felt_note(buf, 0.02, 155.56, 0.30, 0.18, brightness=0.04)
     save_wav("sfx_squeeze.wav", buf)
 
+    # Deep resonant Japanese New Year's Eve temple bell (除夜の鐘)
+    n = int(3.2 * SR)
+    bell = [0.0] * n
+    for i in range(n):
+        t = i / float(SR)
+        env = min(1.0, t / 0.04) * math.exp(-t * 0.95)
+        s = (
+            0.55 * math.sin(2 * math.pi * 110.0 * t)
+            + 0.28 * math.sin(2 * math.pi * 218.5 * t) * math.exp(-t * 0.5)
+            + 0.16 * math.sin(2 * math.pi * 329.0 * t) * math.exp(-t * 1.1)
+        )
+        bell[i] = s * env * 0.32
+    save_wav("sfx_bell.wav", simple_reverb(bell, 220, 0.42))
+
+    # Simultaneous exam sheets flipping blank
+    n = int(0.42 * SR)
+    flip = [((rng.random() * 2.0 - 1.0) * math.sin(math.pi * i / n) * 0.26) for i in range(n)]
+    save_wav("sfx_paper_flip.wav", lowpass(flip, 0.26))
+
+    # Quiet muted phone buzz
+    n = int(0.28 * SR)
+    vibe = [math.sin(2 * math.pi * 135.0 * (i / SR)) * math.sin(math.pi * i / n) * 0.16 for i in range(n)]
+    save_wav("sfx_phone_vibe.wav", vibe)
+
+    # Soft feline chirp
+    n = int(0.22 * SR)
+    cat = []
+    for i in range(n):
+        t = i / float(SR)
+        f = 580.0 + 180.0 * math.sin(math.pi * t / 0.22)
+        cat.append(math.sin(2 * math.pi * f * t) * math.sin(math.pi * i / n) * 0.12)
+    save_wav("sfx_cat.wav", lowpass(cat, 0.20))
+
+
+def build_bgm_adulthood():
+    # Polite, slightly hollow evening commuter pulse with spare chords
+    dur = 14.5
+    buf = [0.0] * int(dur * SR)
+    add_pad(buf, 116.54, 0.024)  # Bb2
+    add_pad(buf, 174.61, 0.018)  # F3
+    notes = [
+        (0.5, 349.23, 3.2, 0.12),  # F4
+        (3.2, 329.63, 2.8, 0.11),  # E4
+        (6.4, 293.66, 3.4, 0.12),  # D4
+        (9.8, 261.63, 3.2, 0.11),  # C4
+        (12.2, 329.63, 2.0, 0.09), # E4
+    ]
+    for st, f, d, a in notes:
+        add_felt_note(buf, st, f, d, a, brightness=0.09)
+    buf = simple_reverb(buf, 185, 0.42)
+    save_wav("bgm_adulthood.wav", crossfade_loop(buf, 0.5))
+
+
+def build_bgm_final_night():
+    # Snow hush + distant Joya no Kane bell resonance on Omisoka (Dec 31)
+    dur = 14.5
+    rng = random.Random(707)
+    buf = [(rng.random() * 2.0 - 1.0) * 0.025 for _ in range(int(dur * SR))]
+    buf = lowpass(buf, 0.03)
+    add_pad(buf, 110.00, 0.022)
+    # Distant gentle bell pulse at 1.2s and 8.2s
+    for start_s in (1.2, 8.2):
+        i0 = int(start_s * SR)
+        for k in range(int(4.5 * SR)):
+            idx = i0 + k
+            if idx >= len(buf):
+                break
+            t = k / float(SR)
+            env = min(1.0, t / 0.06) * math.exp(-t * 0.72)
+            buf[idx] += (
+                0.15 * math.sin(2 * math.pi * 110.0 * t)
+                + 0.06 * math.sin(2 * math.pi * 219.0 * t) * math.exp(-t * 0.4)
+            ) * env
+    add_felt_note(buf, 4.8, 329.63, 3.4, 0.09, brightness=0.06)
+    buf = simple_reverb(buf, 220, 0.46)
+    save_wav("bgm_final_night.wav", crossfade_loop(buf, 0.6))
+
+
+def build_bgm_morning():
+    # Clear, cool Jan 1 (Mutsuki) winter morning chords — calm, unresolved, ordinary light
+    dur = 14.6
+    buf = [0.0] * int(dur * SR)
+    add_pad(buf, 130.81, 0.026)  # C3
+    add_pad(buf, 196.00, 0.022)  # G3
+    add_pad(buf, 246.94, 0.014)  # B3
+    notes = [
+        (0.6, 523.25, 3.0, 0.14),  # C5
+        (2.4, 587.33, 2.8, 0.13),  # D5
+        (4.6, 659.25, 3.4, 0.14),  # E5
+        (7.8, 493.88, 3.2, 0.12),  # B4
+        (10.6, 523.25, 3.4, 0.13), # C5
+    ]
+    for st, f, d, a in notes:
+        add_felt_note(buf, st, f, d, a, brightness=0.18)
+    buf = simple_reverb(buf, 165, 0.40)
+    save_wav("bgm_morning.wav", crossfade_loop(buf, 0.6))
+
+
+def build_amb_subway():
+    # Soft rhythmic commuter rail murmur
+    dur = 6.5
+    rng = random.Random(808)
+    buf = []
+    for i in range(int(dur * SR)):
+        t = i / float(SR)
+        rhythm = 0.65 + 0.35 * (0.5 + 0.5 * math.sin(2 * math.pi * 1.4 * t))
+        buf.append((rng.random() * 2.0 - 1.0) * 0.11 * rhythm)
+    buf = lowpass(buf, 0.05)
+    save_wav("amb_subway.wav", crossfade_loop(buf, 0.5))
+
 
 def build_all():
     build_bgm_apartment()
     build_bgm_childhood()
     build_bgm_door()
     build_bgm_adolescence()
+    build_bgm_adulthood()
+    build_bgm_final_night()
+    build_bgm_morning()
     build_bgm_ruin()
     build_amb_rain()
     build_amb_tape_hum()
+    build_amb_subway()
     build_sfx()
     files = sorted(os.listdir(AUDIO_DIR))
     total_kb = sum(os.path.getsize(os.path.join(AUDIO_DIR, f)) for f in files) / 1024.0

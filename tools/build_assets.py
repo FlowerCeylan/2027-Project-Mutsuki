@@ -266,17 +266,19 @@ def make_mutsuki_sheet(outfit_light, outfit_dark, skirt_col, collar_col, age_sty
 
 def make_npc_sheet():
     """
-    Build faceless NPC spritesheet (16x24 cells, 4 columns x 2 rows):
+    Build faceless NPC spritesheet (16x24 cells, 5 columns x 2 rows):
       (0,0): Mother silhouette (back/side, holding muted warm scarf)
       (1,0): Mother silhouette frame 2 (gentle sway)
       (2,0): Faceless dream pedestrian idle
       (3,0): Faceless dream pedestrian pause/turn
+      (4,0): Convenience store night clerk (faceless, muted apron)
       (0,1): Stray cat sitting (16x24 bottom-aligned)
       (1,1): Stray cat tail sway
       (2,1): Faceless desk-mate silhouette (half-earphone wire)
       (3,1): Empty bamboo/wood chair with draped scarf
+      (4,1): Exam classroom clock (quiet round wall clock)
     """
-    sheet = Image.new("RGBA", (16 * 4, 24 * 2), (0, 0, 0, 0))
+    sheet = Image.new("RGBA", (16 * 5, 24 * 2), (0, 0, 0, 0))
 
     mother_f1 = [
         ".....kkkkkk.....",
@@ -412,28 +414,60 @@ def make_npc_sheet():
     ]
     stamp_pattern(sheet, 48, 28, chair)
 
+    # Convenience store night clerk (faceless, soft blue-green apron vest)
+    clerk = [
+        ".....kkkkkk.....",
+        "....kMMMMMMk....",
+        "...kMmmmmmmMk...",
+        "...kmmmmmmmmk...",
+        "...kmmmmmmmmk...",
+        "...kmmmmmmmmk...",
+        "....kMMMMMMk....",
+        "....kwwwwwwk....",
+        "...kwuuuuuuwk...",
+        "...kwuUUUUuwk...",
+        "...kwuuuuuuwk...",
+        "...kwuUGGUuwk...",
+        "....kuUUUUuk....",
+        "....kKKKKKKk....",
+        "....kKKkkKKk....",
+        "....kKKkkKKk....",
+        "....kKKkkKKk....",
+        "....kKkkkkKk....",
+        "....kkkkkkkk....",
+    ]
+    stamp_pattern(sheet, 64, 3, clerk)
+
+    # Hanging classroom clock
+    clock = [
+        "................",
+        "....kkkkkkkk....",
+        "...kwwwwwwwwk...",
+        "..kwwWWwwWWwwk..",
+        "..kwWwwkkwwWwk..",
+        "..kwwwwkkwwwwk..",
+        "..kwwwwkkKwwwk..",
+        "..kwwwwwwKwwwk..",
+        "..kwwWWwwWWwwk..",
+        "...kwwwwwwwwk...",
+        "....kkkkkkkk....",
+    ]
+    stamp_pattern(sheet, 64, 28, clock)
+
     return sheet
 
 
 def make_items_sheet():
     """
-    16x16 icons arranged in 6 columns x 2 rows:
+    16x16 icons arranged in 6 columns x 3 rows:
       Row 0 (Act 1 / primary):
-        0: umbrella (warm umbrella)
-        1: crayon (short colored crayons)
-        2: firefly_jar (glass jar with glowing fireflies)
-        3: paper_crown (folded gold paper crown)
-        4: mother_tape (cream cassette tape)
-        5: report_card (folded white sheet with muted red mark)
+        0: umbrella, 1: crayon, 2: firefly_jar, 3: paper_crown, 4: mother_tape, 5: report_card
       Row 1 (Act 2 transformed / extras):
-        0: umbrella_act2 (bent-rib broken umbrella)
-        1: crayon_act2 (blank-last-page sketchbook)
-        2: firefly_jar_act2 (late-night desk lamp)
-        3: paper_crown_act2 (stiff honor ribbon)
-        4: mother_tape_act2 (tangled cassette)
-        5: half_earphone (white half-earphone)
+        0: umbrella_act2, 1: crayon_act2, 2: firefly_jar_act2, 3: paper_crown_act2, 4: mother_tape_act2, 5: half_earphone
+      Row 2 (Act 2/3 items):
+        0: rooftop_key, 1: father_note, 2: work_badge, 3: phone, 4: hot_drink, 5: stray_cat
     """
-    sheet = Image.new("RGBA", (16 * 6, 16 * 2), (0, 0, 0, 0))
+    sheet = Image.new("RGBA", (16 * 6, 16 * 3), (0, 0, 0, 0))
 
     icons_row0 = [
         # 0: Mother's umbrella
@@ -669,10 +703,129 @@ def make_items_sheet():
         ],
     ]
 
+    icons_row2 = [
+        # 0: Rooftop key
+        [
+            "................",
+            "................",
+            "....kkkkkk......",
+            "...kcccccck.....",
+            "..kccCkkCcck....",
+            "..kcck..kcck....",
+            "..kccCkkCcck....",
+            "...kcccccck.....",
+            ".....kcck.......",
+            ".....kcckkk.....",
+            ".....kccCCk.....",
+            ".....kcckkk.....",
+            ".....kccCCk.....",
+            ".....kkkkkk.....",
+            "................",
+            "................",
+        ],
+        # 1: Father's warm memo note
+        [
+            "................",
+            "..kkkkkkkkkkkk..",
+            ".kyyyyyyyyyyyyk.",
+            ".kyyccccccccyyk.",
+            ".kyyyyyyyyyyyyk.",
+            ".kyyddddddddyyk.",
+            ".kyyyyyyyyyyyyk.",
+            ".kyyddddddyyyyk.",
+            ".kyyyyyyyyyyyyk.",
+            ".kyydddddddccyk.",
+            ".kyyyyyyyyyccyk.",
+            ".kcccccccccyyyk.",
+            "..kkkkkkkkkkkk..",
+            "................",
+            "................",
+            "................",
+        ],
+        # 2: Work badge (藤原)
+        [
+            ".....kkkkkk.....",
+            "....kBBBBBBk....",
+            "....kBk..kBk....",
+            ".....kk..kk.....",
+            "..kkkkkkkkkkkk..",
+            ".kwwwwwwwwwwwwk.",
+            ".kwuuuuuuuuuuwk.",
+            ".kwwwwwwwwwwwwk.",
+            ".kwBBwBBBBBBwwk.",
+            ".kwBBwwwwwwwwwk.",
+            ".kwwwwBBBBBBwwk.",
+            ".kWWWWWWWWWWWWk.",
+            "..kkkkkkkkkkkk..",
+            "................",
+            "................",
+            "................",
+        ],
+        # 3: Smartphone
+        [
+            "................",
+            "....kkkkkkkk....",
+            "...kBBBBBBBBk...",
+            "...kBkkkkkkBk...",
+            "...kBkUUUUkBk...",
+            "...kBkuuuukBk...",
+            "...kBkuwwukBk...",
+            "...kBkuuuukBk...",
+            "...kBkUUUUkBk...",
+            "...kBkUUUUkBk...",
+            "...kBkkkkkkBk...",
+            "...kBBBwwBBBk...",
+            "...kBBBBBBBBk...",
+            "....kkkkkkkk....",
+            "................",
+            "................",
+        ],
+        # 4: Convenience store hot drink can
+        [
+            "......w..w......",
+            ".....w....w.....",
+            "....kkkkkkkk....",
+            "...kWWWWWWWWk...",
+            "...kkkkkkkkkk...",
+            "...krrrrrrrrk...",
+            "...krwwwwwwrk...",
+            "...krwccccwrk...",
+            "...krwwwwwwrk...",
+            "...krrrrrrrrk...",
+            "...kRRRRRRRRk...",
+            "...kRRRRRRRRk...",
+            "...kWWWWWWWWk...",
+            "....kkkkkkkk....",
+            "................",
+            "................",
+        ],
+        # 5: Stray cat keepsake icon
+        [
+            "................",
+            "................",
+            "...kk......kk...",
+            "..kddk....kddk..",
+            "..kddddddddddk..",
+            "..kdwddddddwdk..",
+            "..kddddddddddk..",
+            "...kddddddddk...",
+            "..kddwwwwwwddk..",
+            "..kddwwwwwwddk.k",
+            "..kddddddddddkkd",
+            "..kddddddddddkdk",
+            "...kddkddkddkdk.",
+            "...kkkkkkkkkkk..",
+            "................",
+            "................",
+        ],
+    ]
+
     for i, pat in enumerate(icons_row0):
         stamp_pattern(sheet, i * 16, 0, pat)
     for i, pat in enumerate(icons_row1):
         stamp_pattern(sheet, i * 16, 16, pat)
+    for i, pat in enumerate(icons_row2):
+        stamp_pattern(sheet, i * 16, 32, pat)
     return sheet
 
 
@@ -682,10 +835,10 @@ def fill_rect(draw, x, y, w, h, col):
 
 def make_tileset():
     """
-    Build a 16x16 tileset atlas (16 cols x 4 rows = 256x64).
+    Build a 16x16 tileset atlas (16 cols x 5 rows = 256x80).
     Tile IDs are 1-indexed left-to-right, top-to-bottom (row * 16 + col + 1).
     """
-    atlas = Image.new("RGBA", (16 * 16, 16 * 4), (0, 0, 0, 0))
+    atlas = Image.new("RGBA", (16 * 16, 16 * 5), (0, 0, 0, 0))
     d = ImageDraw.Draw(atlas)
 
     def txy(tid):
@@ -1052,6 +1205,174 @@ def make_tileset():
     fill_rect(d, x + 4, y + 9, 8, 2, "#35404d")
     fill_rect(d, x + 7, y + 5, 2, 8, "#5c5045")
 
+    # 53: Exam classroom desk (printed exam paper)
+    x, y = txy(53)
+    fill_rect(d, x + 1, y + 3, 14, 10, "#5c5347")
+    fill_rect(d, x + 2, y + 4, 12, 7, "#75695a")
+    fill_rect(d, x + 4, y + 5, 8, 5, "#dfe3ea")
+    fill_rect(d, x + 5, y + 6, 5, 1, "#4e5666")
+    fill_rect(d, x + 5, y + 8, 4, 1, "#4e5666")
+    fill_rect(d, x + 2, y + 13, 2, 3, "#3d3730")
+    fill_rect(d, x + 12, y + 13, 2, 3, "#3d3730")
+
+    # 54: Exam classroom desk (flipped BLANK white sheet — Act 2 break-the-frame!)
+    x, y = txy(54)
+    fill_rect(d, x + 1, y + 3, 14, 10, "#5c5347")
+    fill_rect(d, x + 2, y + 4, 12, 7, "#75695a")
+    fill_rect(d, x + 3, y + 4, 10, 7, "#f5f4f0")
+    fill_rect(d, x + 2, y + 13, 2, 3, "#3d3730")
+    fill_rect(d, x + 12, y + 13, 2, 3, "#3d3730")
+
+    # 55: Red-pen rain alley pavement
+    x, y = txy(55)
+    fill_rect(d, x, y, 16, 16, "#2c313d")
+    fill_rect(d, x, y + 15, 16, 1, "#222630")
+    fill_rect(d, x + 3, y + 5, 4, 1, "#9c474e")
+    fill_rect(d, x + 9, y + 10, 4, 1, "#853d44")
+
+    # 56: Subway car floor
+    x, y = txy(56)
+    fill_rect(d, x, y, 16, 16, "#3b424f")
+    fill_rect(d, x, y + 14, 16, 2, "#4d5666")
+    for gx, gy in [(3, 4), (11, 6), (6, 10)]:
+        fill_rect(d, x + gx, y + gy, 1, 1, "#525b6b")
+
+    # 57: Subway car wall & window (lit)
+    x, y = txy(57)
+    fill_rect(d, x, y, 16, 16, "#555d6b")
+    fill_rect(d, x + 2, y + 2, 12, 9, "#141824")
+    fill_rect(d, x + 3, y + 3, 10, 7, "#1e2638")
+    fill_rect(d, x + 3, y + 4, 4, 1, "#3b4863")
+    fill_rect(d, x, y + 13, 16, 3, "#404754")
+
+    # 58: Subway car wall & window (darkened — Act 3 break-the-frame!)
+    x, y = txy(58)
+    fill_rect(d, x, y, 16, 16, "#232730")
+    fill_rect(d, x + 2, y + 2, 12, 9, "#0c0e14")
+    fill_rect(d, x, y + 13, 16, 3, "#1b1e26")
+
+    # 59: Subway commuter bench seat (muted dusty teal)
+    x, y = txy(59)
+    fill_rect(d, x, y + 3, 16, 9, "#3e5963")
+    fill_rect(d, x, y + 3, 16, 2, "#51727d")
+    fill_rect(d, x, y + 12, 16, 3, "#2a3b42")
+
+    # 60: Cubicle sea carpet floor
+    x, y = txy(60)
+    fill_rect(d, x, y, 16, 16, "#313640")
+    fill_rect(d, x, y, 16, 1, "#2a2e38")
+    fill_rect(d, x, y, 1, 16, "#2a2e38")
+
+    # 61: Cubicle divider + faint pale monitor
+    x, y = txy(61)
+    fill_rect(d, x, y + 1, 16, 14, "#4b515e")
+    fill_rect(d, x, y + 1, 16, 2, "#636a7a")
+    fill_rect(d, x + 4, y + 5, 8, 6, "#222733")
+    fill_rect(d, x + 5, y + 6, 6, 4, "#8ea4bd")
+
+    # 62: Convenience store warm linoleum floor
+    x, y = txy(62)
+    fill_rect(d, x, y, 16, 16, "#75726a")
+    fill_rect(d, x, y, 8, 8, "#7e7b72")
+    fill_rect(d, x + 8, y + 8, 8, 8, "#7e7b72")
+
+    # 63: Convenience store warm drink shelf
+    x, y = txy(63)
+    fill_rect(d, x + 1, y + 1, 14, 14, "#494d57")
+    fill_rect(d, x + 2, y + 2, 12, 5, "#e0b36c")
+    fill_rect(d, x + 3, y + 4, 2, 3, "#b85a5a")
+    fill_rect(d, x + 7, y + 4, 2, 3, "#5a8c6c")
+    fill_rect(d, x + 11, y + 4, 2, 3, "#6c8fae")
+    fill_rect(d, x + 2, y + 9, 12, 5, "#d4a662")
+
+    # 64: Convenience store checkout counter
+    x, y = txy(64)
+    fill_rect(d, x, y + 3, 16, 12, "#8f8b80")
+    fill_rect(d, x, y + 3, 16, 3, "#bab5a8")
+    fill_rect(d, x + 5, y + 4, 6, 3, "#3c424f")
+
+    # --- ROW 4: Winter Streets, Final Night, Morning & Act 2 Ruins (IDs 65..76) ---
+    # 65: Gray-snow winter street pavement
+    x, y = txy(65)
+    fill_rect(d, x, y, 16, 16, "#262b36")
+    for sx, sy in [(2, 3), (10, 5), (5, 11), (13, 13), (8, 8)]:
+        fill_rect(d, x + sx, y + sy, 2, 1, "#666d7d")
+
+    # 66: Snow-covered childhood courtyard ground (Final Night)
+    x, y = txy(66)
+    fill_rect(d, x, y, 16, 16, "#a4abb8")
+    fill_rect(d, x + 2, y + 4, 4, 2, "#b8bfcc")
+    fill_rect(d, x + 9, y + 10, 5, 2, "#8f96a6")
+    fill_rect(d, x, y + 15, 16, 1, "#858c9c")
+
+    # 67: Final Night unlocked farewell door (soft ajar warm light)
+    x, y = txy(67)
+    fill_rect(d, x, y, 16, 16, "#2d303a")
+    fill_rect(d, x + 2, y + 1, 12, 15, "#423c36")
+    fill_rect(d, x + 4, y + 3, 8, 13, "#262428")
+    fill_rect(d, x + 9, y + 3, 3, 13, "#dfd6c0")
+
+    # 68: Final Night Morning Window (tall dawn window -> 「睦月」)
+    x, y = txy(68)
+    fill_rect(d, x, y, 16, 16, "#2d303a")
+    fill_rect(d, x + 2, y + 1, 12, 13, "#6b5d4e")
+    fill_rect(d, x + 3, y + 2, 10, 11, "#cfd9e6")
+    fill_rect(d, x + 3, y + 8, 10, 5, "#ebdfc4")
+    fill_rect(d, x + 7, y + 2, 2, 11, "#6b5d4e")
+    fill_rect(d, x + 3, y + 7, 10, 1, "#6b5d4e")
+
+    # 69: Final Night Deep Childhood Bed Top (quiet bed for 「长眠」)
+    x, y = txy(69)
+    fill_rect(d, x + 1, y + 1, 14, 15, "#594c40")
+    fill_rect(d, x + 2, y + 2, 12, 14, "#ded9ce")
+    fill_rect(d, x + 4, y + 3, 8, 5, "#f0ece2")
+
+    # 70: Final Night Deep Childhood Bed Bottom
+    x, y = txy(70)
+    fill_rect(d, x + 1, y, 14, 15, "#594c40")
+    fill_rect(d, x + 2, y, 12, 13, "#875c54")
+    fill_rect(d, x + 2, y, 12, 3, "#a8776e")
+
+    # 71: Jan 1 sunlit apartment floor (pale winter morning sunbeam)
+    x, y = txy(71)
+    fill_rect(d, x, y, 16, 16, "#5c554d")
+    for yy in (0, 8):
+        fill_rect(d, x, y + yy, 16, 1, "#4a443e")
+    fill_rect(d, x + 2, y + 1, 12, 6, "#786f64")
+
+    # 72: Ruin tangled earphone prop (ruin_half_earphone)
+    x, y = txy(72)
+    fill_rect(d, x + 4, y + 6, 3, 3, "#9c9da6")
+    fill_rect(d, x + 7, y + 8, 4, 1, "#7c7e87")
+    fill_rect(d, x + 5, y + 10, 5, 1, "#7c7e87")
+
+    # 73: Ruin rusted rooftop key prop (ruin_rooftop_key)
+    x, y = txy(73)
+    fill_rect(d, x + 4, y + 6, 4, 4, "#6e5645")
+    fill_rect(d, x + 8, y + 7, 5, 2, "#6e5645")
+    fill_rect(d, x + 11, y + 9, 2, 2, "#594436")
+
+    # 74: Ruin faded folded note prop (ruin_father_note)
+    x, y = txy(74)
+    fill_rect(d, x + 4, y + 5, 8, 7, "#8f8978")
+    fill_rect(d, x + 5, y + 7, 5, 1, "#5c584e")
+    fill_rect(d, x + 5, y + 9, 4, 1, "#5c584e")
+
+    # 75: Second Door luminous threshold (Adolescence -> Adulthood)
+    x, y = txy(75)
+    fill_rect(d, x, y, 16, 16, "#202533")
+    fill_rect(d, x + 2, y + 1, 12, 15, "#6b7385")
+    fill_rect(d, x + 4, y + 3, 8, 13, "#cbd5e3")
+    fill_rect(d, x + 5, y + 4, 6, 11, "#e6edf5")
+
+    # 76: Subway sliding metal door
+    x, y = txy(76)
+    fill_rect(d, x, y, 16, 16, "#555d6b")
+    fill_rect(d, x + 2, y + 1, 12, 15, "#6d7687")
+    fill_rect(d, x + 7, y + 1, 2, 15, "#3a404d")
+    fill_rect(d, x + 3, y + 3, 3, 6, "#1e2638")
+    fill_rect(d, x + 10, y + 3, 3, 6, "#1e2638")
+
     return atlas
 
 
@@ -1070,13 +1391,12 @@ def build_all():
     items.save(os.path.join(SPRITE_DIR, "items.png"))
     tiles.save(os.path.join(TILE_DIR, "tileset.png"))
 
-    # Also build a 3x zoomed contact sheet in scratch/ for visual inspection.
     scratch_dir = (
         "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/"
         "6038badf-b293-4edc-8134-bac71b913f94/scratch"
     )
     os.makedirs(scratch_dir, exist_ok=True)
-    preview = Image.new("RGBA", (820, 460), hex_rgba("#141722"))
+    preview = Image.new("RGBA", (820, 560), hex_rgba("#141722"))
     draw = ImageDraw.Draw(preview)
 
     def paste_scaled(src, x, y, scale=3):
@@ -1087,13 +1407,13 @@ def build_all():
     paste_scaled(teen, 130, 16, 2)
     paste_scaled(adult, 244, 16, 2)
     paste_scaled(npcs, 370, 16, 3)
-    paste_scaled(items, 370, 180, 3)
-    paste_scaled(tiles, 16, 270, 3)
-    draw.rectangle([15, 269, 16 + 256 * 3, 270 + 64 * 3], outline=hex_rgba("#464b64"))
+    paste_scaled(items, 370, 175, 2)
+    paste_scaled(tiles, 16, 290, 3)
+    draw.rectangle([15, 289, 16 + 256 * 3, 290 + 80 * 3], outline=hex_rgba("#464b64"))
 
-    out_preview = os.path.join(scratch_dir, "asset_contact_sheet.png")
+    out_preview = os.path.join(scratch_dir, "asset_contact_sheet_full.png")
     preview.save(out_preview)
-    print("Built all pixel assets cleanly. Contact sheet:", out_preview)
+    print("Built all full-game pixel assets cleanly. Contact sheet:", out_preview)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
--- End-to-end integration test driving src/engine/game.lua through a lightweight mock LOVE runtime.
--- Verifies full Night-2 Vertical Slice lifecycle, draw calls, shaders, audio calls, Door 1,
--- 4/3 report card squeeze, dedicated ruins, sit-anywhere, focus pause, and suspend resume!
+-- End-to-end integration test driving full 7-night src/engine/game.lua through a lightweight mock LOVE runtime.
+-- Verifies Nights 1-7, Door 1, Act 2 break-the-frame + 4/3 squeeze, Door 2, Act 3 double squeeze +
+-- Last Train break-the-frame + burden release, independent ruins, Final Night, all 3 equal endings,
+-- and focus-loss suspend/resume!
 local lu = require("luaunit")
 local utf8_util = require("src.core.utf8_util")
 
@@ -62,9 +63,9 @@ local function install_mock_love()
       end,
       newImage = function(path)
         local dims = {
-          ["assets/tiles/tileset.png"] = { 256, 64 },
-          ["assets/sprites/items.png"] = { 96, 32 },
-          ["assets/sprites/npcs.png"] = { 64, 48 },
+          ["assets/tiles/tileset.png"] = { 256, 80 },
+          ["assets/sprites/items.png"] = { 96, 48 },
+          ["assets/sprites/npcs.png"] = { 80, 48 },
         }
         local d = dims[path] or { 48, 120 }
         return {
@@ -128,7 +129,6 @@ local function install_mock_love()
         if files[name] ~= nil then
           return { type = "file", size = #files[name] }
         end
-        -- Check real disk for bundled assets (audio/fonts)
         local f = io.open(name, "rb")
         if f then
           f:close()
@@ -160,35 +160,48 @@ end
 
 TestGameFlow = {}
 
-function TestGameFlow:testFullNight2VerticalSliceHeadlessVerify()
+function TestGameFlow:testFullSevenNightPlaythroughAndEndings()
   local mock = install_mock_love()
+  package.loaded["src.engine.game"] = nil
   local game_mod = require("src.engine.game")
   local g = game_mod.new({ "--headless-verify" })
 
-  -- Exercise every frame of the headless verify path plus drawing every screen.
   for _ = 1, 12 do
     g:update(0.016)
     g:draw()
   end
 
   lu.assertTrue(mock._quit_called())
-  lu.assertEquals(g.map.id, "rooftop_dusk")
-  lu.assertEquals(g.hs.act, 2)
+  lu.assertEquals(g.map.id, "farewell_room")
+  lu.assertEquals(g.hs.night, 7)
+  lu.assertEquals(g.hs.act, 4)
   lu.assertTrue(g.hs.doors_passed.door_1)
+  lu.assertTrue(g.hs.doors_passed.door_2)
+  lu.assertTrue(g.hs:has_item("stray_cat"))
   lu.assertTrue(g.hs:has_ruin("crayon"))
-  lu.assertTrue(g.hs:has_ruin("mother_tape"))
-  lu.assertTrue(g.hs:has_ruin("paper_crown"))
-  lu.assertFalse(g.hs:is_overloaded())
+  lu.assertTrue(g.hs:has_ruin("rooftop_key"))
+  lu.assertTrue(g.hs:has_ruin("half_earphone"))
 
   -- Verify focus-loss auto-pause & suspend resume into a brand-new instance!
   g:focus(false)
   lu.assertTrue(g.focus_paused)
   local g2 = game_mod.new({})
-  g2:continue_saved_slice()
-  lu.assertEquals(g2.map.id, "rooftop_dusk")
-  lu.assertTrue(g2.hs.doors_passed.door_1)
-  lu.assertTrue(g2.hs:has_ruin("crayon"))
+  g2:continue_saved_game()
+  lu.assertEquals(g2.map.id, "farewell_room")
+  lu.assertEquals(g2.hs.night, 7)
+  lu.assertTrue(g2.hs.doors_passed.door_2)
   g2:draw()
+
+  -- Verify triggering each equal ending cleanly records its title mark and renders ending card.
+  for _, eid in ipairs({ "sleep", "routine", "mutsuki" }) do
+    g2:trigger_ending(eid)
+    for _ = 1, 20 do
+      g2:update(0.05)
+      g2:draw()
+    end
+    local ledger = g2.store:load_ledger()
+    lu.assertTrue(ledger.ending_marks[eid], "Ending mark not persisted for " .. eid)
+  end
 
   _G.love = nil
 end
