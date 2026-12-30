@@ -1,0 +1,16 @@
+# Build outputs and packaged artifacts
+build/
+dist/
+*.love
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~
+__pycache__/
+*.pyc
+
+# Local third-party dev plugins & art Python venv (reproduced via scripts/setup-dev-plugins.sh)
+.dev-tools/
+.venv-art/

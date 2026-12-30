@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "project": "2027-Project-Mutsuki",
+  "updated_at": "2026-12-30",
+  "runtime_libraries": [
+    {
+      "name": "moonshine",
+      "repo": "https://github.com/vrld/moonshine",
+      "commit": "d39271e0c000e2fedbc2e3ad286b78b5a5146065",
+      "license": "MIT",
+      "vendored_path": "lib/moonshine",
+      "purpose": "LÖVE 11.5 post-processing shader chain (glow, vignette, filmgrain, color grading)"
+    },
+    {
+      "name": "flux",
+      "repo": "https://github.com/rxi/flux",
+      "commit": "bb330231b87eabf84fbd68322f13a6320db30a41",
+      "license": "MIT",
+      "vendored_path": "lib/flux.lua",
+      "purpose": "Lightweight Lua tweening for UI transitions, portraits, camera and light breathing"
+    },
+    {
+      "name": "anim8",
+      "repo": "https://github.com/kikito/anim8",
+      "commit": "bd38defa844ab2dfa3bf416a10c45ce376ba4c50",
+      "license": "MIT",
+      "vendored_path": "lib/anim8.lua",
+      "purpose": "Grid-based spritesheet animation controller for walk/run/idle/blink frames"
+    },
+    {
+      "name": "bump.lua",
+      "repo": "https://github.com/kikito/bump.lua",
+      "commit": "95d9e40b8aee295fc9d9b78ca214a829d6c21555",
+      "license": "MIT",
+      "vendored_path": "lib/bump.lua",
+      "purpose": "Smooth AABB sliding collision detection for doorways and room props"
+    }
+  ],
+  "dev_plugins": [
+    {
+      "name": "nb3-pixel-craft",
+      "repo": "https://github.com/cayden970207/nb3-pixel-craft.git",
+      "commit": "4735224b41d8a8e888bca3c7c32e063b5e872add",
+      "license": "CC0-1.0 (art/mannequins) + MIT (tools/docs)",
+      "install_path": ".dev-tools/nb3-pixel-craft",
+      "purpose": "4-dir top-down mannequins, lossless pixel grid extractor, auto-mirror spritesheet assembler"
+    },
+    {
+      "name": "pixelwright",
+      "repo": "https://github.com/m4bwav/pixelwright.git",
+      "commit": "6cd2ddec60a5520331ffae9e240cd1bbbcce1709",
+      "license": "MIT",
+      "install_path": ".dev-tools/pixelwright",
+      "purpose": "pxw.py CLI for true-grid snap, palette lock, outline cleanup, and drop shadows"
+    },
+    {
+      "name": "PixelOE",
+      "repo": "https://github.com/KohakuBlueleaf/PixelOE.git",
+      "commit": "7ce444b36d3876a151d845d4493240e904454d89",
+      "license": "Apache-2.0",
+      "install_path": ".dev-tools/PixelOE",
+      "purpose": "Contrast-aware outline expansion pixelization for crisp dialogue portraits and art"
+    }
+  ],
+  "python_art_venv": {
+    "path": ".venv-art",
+    "python_min": "3.10",
+    "packages": [
+      "pillow",
+      "numpy",
+      "opencv-python-headless",
+      "scipy",
+      "torch",
+      "torchvision",
+      "kornia"
+    ],
+    "editable_local": [
+      ".dev-tools/PixelOE"
+    ]
+  }
+}
