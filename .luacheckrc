@@ -4,7 +4,9 @@ max_line_length = 120
 exclude_files = {
   "assets/**",
   "build/**",
-  "dist/**"
+  "dist/**",
+  "lib/**",
+  ".dev-tools/**"
 }
 files["tests/*.lua"] = {
   std = "luajit",

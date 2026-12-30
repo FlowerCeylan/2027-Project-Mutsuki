@@ -16,6 +16,7 @@
 - [精神内核（最高优先级）](docs/SPIRITUAL_CORE.md)
 - [剧情架构 v0.4](docs/NARRATIVE_ARCHITECTURE.md)
 - [技术与工程宪章](docs/TECHNICAL_CHARTER.md)
+- [开发环境与第三方插件清单（跨设备复现）](docs/DEV_ENVIRONMENT.md)
 
 ## 操作方式
 - **移动**：方向键 / `WASD` / 手柄十字键或左摇杆

@@ -10,3 +10,7 @@ Thumbs.db
 *~
 __pycache__/
 *.pyc
+
+# Local third-party dev plugins & art Python venv (reproduced via scripts/setup-dev-plugins.sh)
+.dev-tools/
+.venv-art/
