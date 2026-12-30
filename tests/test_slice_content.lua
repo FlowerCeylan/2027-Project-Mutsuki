@@ -32,6 +32,36 @@ local FORBIDDEN_META_LEAKS = {
   "已记住",
 }
 
+-- Design-doc / programmer / mixed-language terms stripped from player-facing copy.
+local FORBIDDEN_DESIGN_JARGON = {
+  "遗址",
+  "心象",
+  "未锁定",
+  "第一扇门",
+  "第二扇门",
+  "夜一",
+  "夜二",
+  "夜三",
+  "夜四",
+  "夜五",
+  "夜六",
+  "大晦日",
+  "藤原さん",
+  "仕事納め",
+  "お疲れ様",
+  "お世話になりました",
+  "あけまして",
+}
+
+local utf8_util = require("src.core.utf8_util")
+local function measure_small_12(s)
+  local w = 0
+  for _, ch in ipairs(utf8_util.chars(s or "")) do
+    w = w + (#ch == 1 and 6 or 12)
+  end
+  return w
+end
+
 local function check_lines(lines, context)
   if not lines then
     return
@@ -47,6 +77,12 @@ local function check_lines(lines, context)
       lu.assertNil(
         line:find(leak, 1, true),
         "Meta-tutorial leak '" .. leak .. "' in " .. context .. ": " .. line
+      )
+    end
+    for _, jargon in ipairs(FORBIDDEN_DESIGN_JARGON) do
+      lu.assertNil(
+        line:find(jargon, 1, true),
+        "Design-doc jargon '" .. jargon .. "' in " .. context .. ": " .. line
       )
     end
   end
@@ -65,7 +101,12 @@ function TestSliceContent:testAllEightMemoriesHaveIndependentRuinsAndTransforms(
     lu.assertNotNil(def.forms[2], "Missing Act 2 form: " .. id)
     lu.assertNotNil(def.forms[3], "Missing Act 3 form: " .. id)
     lu.assertNotNil(maps.get(def.ruin_map), "Missing independent ruin map: " .. tostring(def.ruin_map))
-    check_lines({ def.forms[1].desc, def.forms[2].desc, def.forms[3].desc, def.sleep_pause }, "item:" .. id)
+    check_lines({
+      def.forms[1].desc, def.forms[1].effect,
+      def.forms[2].desc, def.forms[2].effect,
+      def.forms[3].desc, def.forms[3].effect,
+      def.sleep_pause,
+    }, "item:" .. id)
   end
 
   for _, id in ipairs(items.ACT2_NONFORCED_IDS) do
@@ -74,7 +115,29 @@ function TestSliceContent:testAllEightMemoriesHaveIndependentRuinsAndTransforms(
     lu.assertNotNil(def.forms[2], "Missing Act 2 form: " .. id)
     lu.assertNotNil(def.forms[3], "Missing Act 3 form: " .. id)
     lu.assertNotNil(maps.get(def.ruin_map), "Missing independent ruin map: " .. tostring(def.ruin_map))
-    check_lines({ def.forms[2].desc, def.forms[3].desc, def.sleep_pause }, "item:" .. id)
+    check_lines({
+      def.forms[2].desc, def.forms[2].effect,
+      def.forms[3].desc, def.forms[3].effect,
+      def.sleep_pause,
+    }, "item:" .. id)
+  end
+
+  -- Every item form across all 13 items must carry split desc + effect that fit inside modal width (436px).
+  for id, def in pairs(items.CATALOG) do
+    check_lines({ def.sleep_pause, def.ruin_label }, "catalog:" .. id)
+    for act, form in pairs(def.forms) do
+      lu.assertTrue(type(form.desc) == "string" and #form.desc > 0, "Missing desc on " .. id .. "@" .. act)
+      lu.assertTrue(type(form.effect) == "string" and #form.effect > 0, "Missing effect on " .. id .. "@" .. act)
+      check_lines({ form.name, form.desc, form.effect }, "form:" .. id .. "@" .. act)
+      lu.assertTrue(
+        measure_small_12(form.desc) <= 436,
+        "form.desc exceeds 436px modal row width (" .. measure_small_12(form.desc) .. "px): " .. form.desc
+      )
+      lu.assertTrue(
+        measure_small_12(form.effect) <= 436,
+        "form.effect exceeds 436px modal row width (" .. measure_small_12(form.effect) .. "px): " .. form.effect
+      )
+    end
   end
 end
 
@@ -82,11 +145,15 @@ function TestSliceContent:testAll26MapsDoorsSpawnsAudioAndTextGuardrails()
   local count = 0
   for map_id, m in pairs(maps.ALL) do
     count = count + 1
+    check_lines({ m.title }, map_id .. ":title")
     lu.assertTrue(m.spawn.x >= 1 and m.spawn.x <= m.w, "Spawn X OOB in " .. map_id)
     lu.assertTrue(m.spawn.y >= 1 and m.spawn.y <= m.h, "Spawn Y OOB in " .. map_id)
     lu.assertFalse(m.solid[m.spawn.y][m.spawn.x], "Spawn is solid in " .. map_id)
 
     for _, d in ipairs(m.doors or {}) do
+      if d.label then
+        check_lines({ d.label }, map_id .. ":door_label")
+      end
       if d.target_map then
         local target = maps.get(d.target_map)
         lu.assertNotNil(target, "Missing target_map: " .. tostring(d.target_map) .. " from " .. map_id)
@@ -182,7 +249,7 @@ function TestSliceContent:testAllSevenNightsAndThreeEqualEndingsObeySpiritualCor
     local nr = reality.get(n)
     lu.assertNotNil(nr)
     lu.assertNotNil(maps.get(nr.dream_map))
-    check_lines({ nr.calendar, nr.pothos, nr.window, nr.desk, nr.diary_saved }, "reality:night" .. n)
+    check_lines({ nr.date_label, nr.calendar, nr.pothos, nr.window, nr.desk, nr.diary_saved }, "reality:night" .. n)
     check_lines(nr.phone(nil), "reality:phone" .. n)
   end
 

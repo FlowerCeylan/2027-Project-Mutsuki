@@ -133,12 +133,18 @@ function retro_ui.new(items_image, log)
         local raw = lines[i]
         if type(raw) == "string" and #raw > 0 then
           local wrapped = cjk_wrap.wrap(raw, wrap_w, measure_main)
-          local total = utf8_util.len(table.concat(wrapped))
-          if total > 0 then
-            pages[#pages + 1] = {
-              lines = wrapped,
-              total_chars = total,
-            }
+          for start_i = 1, #wrapped, 3 do
+            local chunk = {}
+            for k = start_i, math.min(#wrapped, start_i + 2) do
+              chunk[#chunk + 1] = wrapped[k]
+            end
+            local total = utf8_util.len(table.concat(chunk))
+            if total > 0 then
+              pages[#pages + 1] = {
+                lines = chunk,
+                total_chars = total,
+              }
+            end
           end
         end
       end
@@ -210,8 +216,8 @@ function retro_ui.new(items_image, log)
     self.choice = nil
     self.modal = {
       kind = "hand_manage",
-      title = title or "整理手心",
-      subtitle = subtitle or "选择一件可以轻轻放下的东西。",
+      title = title or "整理双手",
+      subtitle = subtitle or "两只手最多拿住三样。选一件眼下松得开手的东西放下。",
       hand_st = hand_st,
       cursor = 1,
       on_drop = on_drop,
@@ -414,7 +420,7 @@ function retro_ui.new(items_image, log)
             if sfx_fn then
               sfx_fn("sfx_door_locked", 0.65)
             end
-            self:show_toast("「" .. (form and form.name or id) .. "」暂时放不下。")
+            self:show_toast("「" .. (form and form.name or id) .. "」眼下还松不开手。")
           else
             local cb = m.on_drop
             self.modal = nil
@@ -492,15 +498,15 @@ function retro_ui.new(items_image, log)
 
     if realm == "reality" then
       love.graphics.setFont(self.font_small)
-      local dtxt = date_label or "12月25日 · 夜一"
+      local dtxt = date_label or "12月25日 · 夜"
       local dtw = self.font_small:getWidth(dtxt)
       love.graphics.setColor(0.055, 0.063, 0.098, 0.78)
       love.graphics.rectangle("fill", 12, 12, dtw + 14, 22)
       love.graphics.setColor(0.84, 0.85, 0.89, 0.92)
       love.graphics.print(dtxt, 19, 17)
 
-      local cue = hand_st.is_burying_face and "把脸埋在枕头里……  （按任意键起身）"
-        or (hand_st.is_sitting and "坐着休息中  （按 C 或方向键起身）"
+      local cue = hand_st.is_burying_face and "把脸埋在枕头里  （按任意键起身）"
+        or (hand_st.is_sitting and "坐着歇一会儿  （按 C 或方向键起身）"
         or "Z 调查   Shift 轻跑   C 坐下   Esc 菜单")
       love.graphics.setColor(0.72, 0.75, 0.82, 0.78)
       love.graphics.print(cue, 18, 456)
@@ -540,15 +546,26 @@ function retro_ui.new(items_image, log)
     love.graphics.setFont(self.font_small)
     local status_text
     local status_col
+    local effect_text = nil
     if overloaded then
-      status_text = string.format("手心满了 (%d/3) · 按 Esc 放下一件", #held)
+      status_text = string.format("手里拿不下了 (%d/3) · 按 Esc 松手放下一件", #held)
       status_col = { 0.94, 0.56, 0.58, 0.96 }
     elseif active_id then
       local form = hand_st:get_item_form(active_id)
-      status_text = "手心：" .. (form and form.name or "")
+      local fname = form and form.name or ""
+      if hand_st.act >= 2 then
+        status_text = string.format("手心：%s (%d/3)", fname, #held)
+      else
+        status_text = "手心：" .. fname
+      end
       status_col = { 0.90, 0.87, 0.79, 0.94 }
+      effect_text = form and form.effect or nil
     else
-      status_text = "手心：空手"
+      if #held > 0 then
+        status_text = "手心：空着  （按 Q/E 换手拿起随身物件）"
+      else
+        status_text = "手心：空着"
+      end
       status_col = { 0.68, 0.72, 0.80, 0.85 }
     end
     local stw = self.font_small:getWidth(status_text)
@@ -557,10 +574,18 @@ function retro_ui.new(items_image, log)
     love.graphics.setColor(status_col[1], status_col[2], status_col[3], status_col[4])
     love.graphics.print(status_text, sx, sy + 42)
 
+    if effect_text and #effect_text > 0 then
+      local etw = self.font_small:getWidth(effect_text)
+      love.graphics.setColor(0.055, 0.063, 0.098, 0.76)
+      love.graphics.rectangle("fill", sx - 4, sy + 58, etw + 8, 18)
+      love.graphics.setColor(0.86, 0.79, 0.62, 0.92)
+      love.graphics.print(effect_text, sx, sy + 61)
+    end
+
     love.graphics.setColor(0.68, 0.71, 0.78, 0.72)
     local hint = hand_st.is_sitting
-      and "安静地坐着  （按 C 或移动起身）"
-      or "Z 调查   Shift 轻跑   Q/E 心象   C 坐下   Esc"
+      and "席地坐着  （按 C 或方向键起身）"
+      or "Z 调查   Shift 轻跑   Q/E 换手   C 坐下   Esc 菜单"
     love.graphics.print(hint, 18, 456)
     draw_facing_cue()
     love.graphics.setColor(1, 1, 1, 1)
@@ -665,8 +690,8 @@ function retro_ui.new(items_image, log)
     if self.modal then
       local m = self.modal
       if m.kind == "door_select" then
-        local rows_h = math.max(5, #m.candidate_ids) * 42
-        local h = math.min(420, 148 + rows_h)
+        local rows_h = math.max(3, #m.candidate_ids) * 36
+        local h = math.min(444, 178 + rows_h)
         local y = math.floor((480 - h) / 2)
         draw_frame(56, y, 528, h)
         local sel_n = 0
@@ -677,77 +702,100 @@ function retro_ui.new(items_image, log)
         end
         love.graphics.setFont(self.font_main)
         love.graphics.setColor(0.95, 0.92, 0.85, 1.0)
-        love.graphics.print(m.title, 80, y + 18)
+        love.graphics.print(m.title, 80, y + 16)
         love.graphics.setFont(self.font_small)
         love.graphics.setColor(0.74, 0.77, 0.84, 1.0)
         love.graphics.print(
           string.format("已选 %d / %d   %s", sel_n, m.required, m.subtitle or ""),
-          80, y + 52
+          80, y + 48
         )
 
         for i, id in ipairs(m.candidate_ids) do
           local form = m.hand_st:get_item_form(id)
-          local ry = y + 80 + (i - 1) * 40
+          local ry = y + 74 + (i - 1) * 36
           local is_cur = (m.cursor == i)
           local is_sel = (m.selected[id] == true)
           if is_cur then
             love.graphics.setColor(0.18, 0.21, 0.30, 0.9)
-            love.graphics.rectangle("fill", 76, ry - 4, 488, 36)
+            love.graphics.rectangle("fill", 76, ry - 3, 488, 33)
           end
           self:draw_icon(form.icon_col, form.icon_row, 84, ry - 2, 2)
           love.graphics.setFont(self.font_main)
           love.graphics.setColor(is_sel and 0.96 or 0.78, is_sel and 0.90 or 0.80, is_sel and 0.72 or 0.86, 1.0)
           local mark = is_sel and "[带走] " or "[留下] "
-          love.graphics.print(mark .. form.name, 124, ry + 2)
+          love.graphics.print(mark .. form.name, 124, ry + 1)
         end
 
-        local cy = y + 80 + #m.candidate_ids * 40 + 8
+        local cy = y + 74 + #m.candidate_ids * 36 + 6
         local can_go = (sel_n == m.required)
         if m.cursor == #m.candidate_ids + 1 then
           love.graphics.setColor(0.20, 0.23, 0.33, 0.95)
-          love.graphics.rectangle("fill", 76, cy - 4, 488, 36)
+          love.graphics.rectangle("fill", 76, cy - 3, 488, 33)
         end
         love.graphics.setFont(self.font_main)
         if can_go then
           love.graphics.setColor(0.96, 0.91, 0.74, 1.0)
-          love.graphics.print("▸ 推开门（不可回头）", 84, cy + 2)
+          love.graphics.print("▸ 推开门（门后无法折返）", 84, cy + 1)
         else
           love.graphics.setColor(0.48, 0.51, 0.58, 1.0)
-          love.graphics.print(string.format("  请先选满 %d 样东西", m.required), 84, cy + 2)
+          love.graphics.print(string.format("  请先选满 %d 样随身旧物", m.required), 84, cy + 1)
+        end
+
+        local div_y = cy + 38
+        love.graphics.setColor(0.28, 0.31, 0.40, 0.85)
+        love.graphics.line(76, div_y, 564, div_y)
+        love.graphics.setFont(self.font_small)
+        if m.cursor >= 1 and m.cursor <= #m.candidate_ids then
+          local cur_form = m.hand_st:get_item_form(m.candidate_ids[m.cursor])
+          if cur_form then
+            local desc_line = cjk_wrap.wrap(cur_form.desc or "", 480, measure_small)[1] or ""
+            local eff_line = cjk_wrap.wrap(cur_form.effect or "", 480, measure_small)[1] or ""
+            love.graphics.setColor(0.76, 0.79, 0.86, 1.0)
+            love.graphics.print(desc_line, 80, div_y + 8)
+            love.graphics.setColor(0.86, 0.79, 0.62, 0.95)
+            love.graphics.print(eff_line, 80, div_y + 26)
+          end
+        else
+          love.graphics.setColor(0.70, 0.73, 0.80, 0.92)
+          love.graphics.print("没带走的旧物会留在门后，醒来后再入梦时会化作走廊墙边的旧门。", 80, div_y + 16)
         end
       elseif m.kind == "hand_manage" then
         local list = m.hand_st:get_held_ids()
         local is_over = m.hand_st:is_overloaded()
-        local h = math.min(410, 120 + #list * 54)
+        local h = math.min(440, 92 + #list * 68)
         local y = math.floor((480 - h) / 2)
         draw_frame(56, y, 528, h, is_over and { 0.86, 0.48, 0.50, 1.0 } or nil)
         love.graphics.setFont(self.font_main)
         love.graphics.setColor(0.95, 0.90, 0.86, 1.0)
-        love.graphics.print(m.title, 80, y + 18)
+        love.graphics.print(m.title, 80, y + 16)
         love.graphics.setFont(self.font_small)
         love.graphics.setColor(0.78, 0.79, 0.84, 1.0)
-        love.graphics.print(m.subtitle, 80, y + 52)
+        love.graphics.print(m.subtitle, 80, y + 48)
 
         for i, id in ipairs(list) do
           local form = m.hand_st:get_item_form(id)
           local locked = m.hand_st.forced_locked[id] == true
-          local ry = y + 82 + (i - 1) * 52
+          local ry = y + 76 + (i - 1) * 68
           if m.cursor == i then
             love.graphics.setColor(0.18, 0.20, 0.29, 0.92)
-            love.graphics.rectangle("fill", 76, ry - 4, 488, 46)
+            love.graphics.rectangle("fill", 76, ry - 4, 488, 62)
           end
-          self:draw_icon(form.icon_col, form.icon_row, 84, ry + 4, 2)
+          self:draw_icon(form.icon_col, form.icon_row, 84, ry + 10, 2)
           love.graphics.setFont(self.font_main)
           if locked then
             love.graphics.setColor(0.62, 0.64, 0.70, 1.0)
-            love.graphics.print(form.name .. "  （放不下）", 124, ry + 2)
+            love.graphics.print(form.name .. "  （眼下松不开手）", 124, ry + 1)
           else
             love.graphics.setColor(0.94, 0.90, 0.80, 1.0)
-            love.graphics.print(form.name .. "  （放下）", 124, ry + 2)
+            love.graphics.print(form.name .. "  （松手放下）", 124, ry + 1)
           end
           love.graphics.setFont(self.font_small)
-          love.graphics.setColor(0.66, 0.70, 0.78, 1.0)
-          love.graphics.print(form.desc or "", 124, ry + 28)
+          local desc_line = cjk_wrap.wrap(form.desc or "", 436, measure_small)[1] or ""
+          local eff_line = cjk_wrap.wrap(form.effect or "", 436, measure_small)[1] or ""
+          love.graphics.setColor(0.74, 0.77, 0.84, 1.0)
+          love.graphics.print(desc_line, 124, ry + 27)
+          love.graphics.setColor(0.86, 0.79, 0.62, 0.95)
+          love.graphics.print(eff_line, 124, ry + 43)
         end
       elseif m.kind == "pause" then
         local h = 76 + #m.entries * 34
@@ -755,7 +803,7 @@ function retro_ui.new(items_image, log)
         draw_frame(132, y, 376, h)
         love.graphics.setFont(self.font_main)
         love.graphics.setColor(0.92, 0.90, 0.85, 1.0)
-        love.graphics.print("安静停顿", 156, y + 18)
+        love.graphics.print("暂歇", 156, y + 18)
         for i, ent in ipairs(m.entries) do
           local ey = y + 54 + (i - 1) * 34
           local label = type(ent.label) == "function" and ent.label() or ent.label
@@ -780,8 +828,8 @@ function retro_ui.new(items_image, log)
     love.graphics.print("开始之前", 80, 96)
 
     local paragraphs = {
-      "《睦月》是一部安静、克制的剧情向独立作品，涉及失去至亲、成长中的失落与面对生死的思考。",
-      "游戏中不会出现具象的自伤画面或跳吓。在任何地方，你都可以按 C 停下来坐一会儿，也可以随时关闭窗口，进度会自动保留。",
+      "《睦月》讲述一段关于失去至亲、独自长大，以及在年末最后七天里如何面对生与死的往事。",
+      "流程中不会出现具象的自伤画面或突然惊吓。走累了可以随时按 C 坐下歇一会儿；关闭窗口时，当前位置会自动保存。",
     }
     local y = 144
     for _, p in ipairs(paragraphs) do
@@ -864,8 +912,8 @@ function retro_ui.new(items_image, log)
 
     love.graphics.setFont(self.font_small)
     love.graphics.setColor(0.84, 0.85, 0.89, 1.0)
-    local summary = "手心留下的：" .. (#held_names > 0 and table.concat(held_names, "、") or "（空手）")
-      .. "\n留下的遗址：" .. (#ruin_names > 0 and table.concat(ruin_names, "、") or "（无）")
+    local summary = "带在身边的：" .. (#held_names > 0 and table.concat(held_names, "、") or "（两手空空）")
+      .. "\n留在门后的：" .. (#ruin_names > 0 and table.concat(ruin_names, "、") or "（无）")
     local sy = 98
     for _, line in ipairs(cjk_wrap.wrap(summary, 496, measure_small)) do
       love.graphics.print(line, 72, sy)

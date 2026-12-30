@@ -404,7 +404,7 @@ function TestGameFlow:testFootAABBCollisionFacingHintsAndReversibleDrops()
   g.px = (rd.x - 1) * 16 + 8
   g.py = rd.y * 16 + 8
   g.dir = "up"
-  lu.assertStrContains(g:get_facing_hint() or "", "遗址 · ")
+  lu.assertStrContains(g:get_facing_hint() or "", "旧门 · ")
 
   -- Reversible Act 3 forced-item choices: choosing "keep" once must still allow muting later.
   g.hs:inject_forced_item("work_badge")

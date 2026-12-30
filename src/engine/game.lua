@@ -257,7 +257,7 @@ function game.new(args, shared_log)
           y = slot.y,
           item_id = item_id,
           target_map = def.ruin_map,
-          label = "遗址 · " .. def.ruin_label,
+          label = "旧门 · " .. def.ruin_label,
         }
       end
     end
@@ -435,8 +435,8 @@ function game.new(args, shared_log)
     if has_save then
       opts[#opts + 1] = { id = "continue", label = "继续" }
     end
-    opts[#opts + 1] = { id = "new_full", label = "从第一夜开始（12月25日）" }
-    opts[#opts + 1] = { id = "new_night2", label = "从夜二开始（12月26日）" }
+    opts[#opts + 1] = { id = "new_full", label = "从 12月25日 开始" }
+    opts[#opts + 1] = { id = "new_night2", label = "从 12月26日 开始（测试跳关）" }
     opts[#opts + 1] = { id = "quit", label = "离开" }
     return opts
   end
@@ -605,12 +605,12 @@ function game.new(args, shared_log)
         self:save_suspend_now()
         if def and def.forced then
           self.ui:open_dialogue({
-            "把「" .. (form and form.name or drop_id) .. "」轻轻放下了。手心空出了一格。",
+            "你把「" .. (form and form.name or drop_id) .. "」松手放下了。手心腾出了一格空位。",
           })
         else
           self.ui:open_dialogue({
-            "把「" .. (form and form.name or drop_id) .. "」轻轻放在了地板上。",
-            "走廊边多出了一扇落灰的旧门。",
+            "你把「" .. (form and form.name or drop_id) .. "」放在了地板上。",
+            "走廊墙边多出了一扇落灰的旧门，门后留着放下的旧处。",
           })
         end
       end
@@ -642,8 +642,8 @@ function game.new(args, shared_log)
           self.hs:set_burying_face(true)
           self.aud:play_sfx("sfx_sit", 0.65)
           self.ui:open_dialogue({
-            "把脸埋进枕头里，房间很安静。",
-            "冰箱偶尔发出很轻的嗡嗡声。眼睛干干的，一滴眼泪也没有。",
+            "你把脸埋进枕头里，屋里一点声音也没有。",
+            "只有冰箱压缩机隔一会儿响一阵低嗡。眼睛依然是干的，一滴眼泪也没有。",
           })
         elseif opt.id == "diary" then
           self.store:save_diary({
@@ -683,8 +683,8 @@ function game.new(args, shared_log)
       self.hs.flags.touched_farewell = true
       self.aud:play_sfx("sfx_door_locked", 0.75)
       self.ui:open_dialogue({
-        "门推不开。",
-        "大人们在里面。有人在走廊边轻声说，睦月在外面等一会儿就好。",
+        "拉门从里面合着，推不开。",
+        "大人们都在里头说话。走廊边有人低声哄你，让睦月在门外再等一会儿。",
       })
     elseif action_id == "first_door" then
       local bag = self.hs:get_held_ids()
@@ -692,24 +692,24 @@ function game.new(args, shared_log)
         self.aud:play_sfx("sfx_door_locked", 0.55)
         if #bag < 2 then
           self.ui:open_dialogue({
-            "门缝里透着微弱的白光，今夜还推不动。",
-            "门厅两侧的房间里，好像还留着几样熟悉的东西。",
+            "门缝里透着白光，今夜还推不动。",
+            "门厅两边的屋子里，似乎还落着几样没收好的旧物。",
           })
         else
           self.ui:open_dialogue({
-            "门缝里透着微弱的白光，今夜还推不动。",
-            "夏夜的风吹过走廊。回和室的被褥边躺下，就能醒来。",
+            "门缝里透着白光，今夜还推不动。",
+            "夜风穿过走廊。先回卧房的旧被褥边躺下醒来吧。",
           })
         end
       elseif not self.hs.flags.touched_farewell or #bag < 4 then
         self.aud:play_sfx("sfx_door_locked", 0.65)
         self.ui:open_dialogue({
-          "门板冰凉，好像还差一点什么没有看清。",
+          "门板发凉。院子尽头和周围几个房间里，还有没去看过的地方。",
         })
       else
         self.ui:open_door_modal(
-          "第一扇门 · 只能带走三样",
-          "（留下的东西会留在门后）",
+          "推门之前 · 两只手只能带走三样",
+          "（没带走的旧物会留在门后）",
           3,
           bag,
           self.hs,
@@ -724,7 +724,7 @@ function game.new(args, shared_log)
                 self.store:clear_diary()
                 self:load_map("apartment")
                 self.ui:open_dialogue({
-                  "醒来时天又黑了。窗外已经是十二月二十七日。",
+                  "你睁开眼时天已经黑透了。墙上的日历停在十二月二十七日。",
                 })
               end
             end)
@@ -737,40 +737,43 @@ function game.new(args, shared_log)
       if not self.hs.flags.found_father_note then
         self.hs.flags.found_father_note = true
         self.hs:discover_act2_item("father_note")
+        local form = self.hs:get_item_form("father_note")
         self.aud:play_sfx("sfx_pickup", 0.7)
         self:save_suspend_now()
         self.ui:open_dialogue({
-          "书桌上压着一张父亲留下的浅黄色便签。",
-          "上面写着工整的一行字：「热一下再吃，早点睡。」",
+          "你从练习册底下抽出一张「父亲的便签」，上面写着工整的一行字：「热一下再吃，早点睡。」",
+          form and form.effect or nil,
         }, function()
           if self.hs:is_overloaded() then
             self:open_hand_manage_prompt(
-              string.format("手心满了 (%d / 3)", #self.hs:get_held_ids()),
-              "手里握得太满了，选择一件放下来腾出位置。"
+              string.format("手里拿不下了 (%d / 3)", #self.hs:get_held_ids()),
+              "两只手最多拿住三样，选一件松手放下来腾出空位。"
             )
           end
         end)
       else
-        self.ui:open_dialogue({ "浅黄色的便签安静地压在练习册角下。" })
+        self.ui:open_dialogue({ "练习册压过便签的地方留着一道浅印。" })
       end
     elseif action_id == "pickup_half_earphone" then
       if not self.hs.flags.found_half_earphone then
         self.hs.flags.found_half_earphone = true
         self.hs:discover_act2_item("half_earphone")
+        local form = self.hs:get_item_form("half_earphone")
         self.aud:play_sfx("sfx_pickup", 0.7)
         self:save_suspend_now()
         self.ui:open_dialogue({
-          "护栏边放着同桌留下的半副白色耳机，耳机线微微打着卷。",
+          "你捡起护栏边同桌留下的「半副耳机」，泛黄的白线绕成了一小圈。",
+          form and form.effect or nil,
         }, function()
           if self.hs:is_overloaded() then
             self:open_hand_manage_prompt(
-              string.format("手心满了 (%d / 3)", #self.hs:get_held_ids()),
-              "手里握得太满了，选择一件放下来腾出位置。"
+              string.format("手里拿不下了 (%d / 3)", #self.hs:get_held_ids()),
+              "两只手最多拿住三样，选一件松手放下来腾出空位。"
             )
           end
         end)
       else
-        self.ui:open_dialogue({ "铁丝网边吹来微凉的傍晚风。" })
+        self.ui:open_dialogue({ "铁丝网边吹来带着铁锈味的傍晚风。" })
       end
     elseif action_id == "trigger_report_card_squeeze" then
       if self.hs.flags.squeezed_report_card then
@@ -780,50 +783,51 @@ function game.new(args, shared_log)
       self.hs:inject_forced_item("report_card")
       self.aud:play_sfx("sfx_squeeze", 0.85)
       self.ui:open_dialogue({
-        "一张对折过的白纸塞进了手心。",
-        "「成绩单」——最后一题的草稿写满了一整张，答题卡上空着。",
+        "一张对折的白纸塞进了你手里。",
+        "「成绩单」——最后一题的草稿演算了满满一页，答题卡上那栏却空着。",
+        "双手超出了三格上限（4/3），脚步变得沉滞，也没法推门离开。",
       }, function()
         self:open_hand_manage_prompt(
-          "手心满了 (4 / 3)",
-          "「成绩单」挤进了手心。必须亲手放下一件，才能继续往前走。"
+          "手里拿不下了 (4 / 3)",
+          "「成绩单」眼下松不开手。先放下一件旧物，才能推门往前走。"
         )
       end)
     elseif action_id == "exam_clock_break" or action_id == "exam_desk_inspect" then
       if self.hs.night < 4 then
         self.ui:open_dialogue({
-          "课桌上压着空白答题卡，铅笔削得很尖。",
-          "挂钟滴答走着，离交卷好像还有一点时间。",
+          "课桌上压着空白答题卡，2B铅笔削得很尖。",
+          "墙上的挂钟咔哒走着，离收卷铃响还有一阵子。",
         })
       elseif not self.hs.flags.exam_papers_flipped then
         self.hs.flags.exam_papers_flipped = true
         self.aud:play_sfx("sfx_paper_flip", 0.85)
         self.ui:open_dialogue({
-          "墙上的挂钟忽然停住了。",
-          "整间教室里的试卷在同一瞬间全部翻了面——每一张都雪白一片，一个字也没有。",
-          "没有人站起来说话。走廊外面依然照常传来下课铃声。",
+          "墙上的挂钟秒针忽然顿住了。",
+          "整间教室里的试卷在同一瞬间齐刷刷翻了面——每一张都雪白一片，一个字也没有。",
+          "没有人抬头说话。走廊外面依然照常响起了下课铃。",
         })
       else
-        self.ui:open_dialogue({ "课桌上的空白试卷干干净净，一个字也没有。" })
+        self.ui:open_dialogue({ "课桌上的试卷两面都白得刺眼，一个字也没有。" })
       end
     elseif action_id == "advance_night_hint" then
-      self.ui:open_dialogue({ "走廊尽头的玻璃窗蒙着一层淡灰。外面的天色渐渐暗下来。" })
+      self.ui:open_dialogue({ "走廊尽头的高窗蒙着灰，外头天色已经暗下来了。" })
     elseif action_id == "second_door" then
       if self.hs.night < 4 then
         self.aud:play_sfx("sfx_door_locked", 0.6)
         self.ui:open_dialogue({
-          "门还沉着。回卧室躺下醒来，等到明天夜里再看吧。",
+          "门锁还沉着。先回卧室的床边醒来，等明晚再来看看吧。",
         })
       elseif not self.hs.flags.exam_papers_flipped then
         self.aud:play_sfx("sfx_door_locked", 0.65)
         self.ui:open_dialogue({
-          "走廊那边隐约传来挂钟停住前的滴答声。考场教室的门还开着。",
+          "走廊那头传来挂钟走动的滴答声。考场教室的门还敞着。",
         })
       else
         local cands = self.hs:get_door2_candidates()
         local req = math.min(2, #cands)
         self.ui:open_door_modal(
-          "第二扇门 · 除了成绩单，只能再带两样",
-          "（其余的记忆会留在门后）",
+          "推门之前 · 除开成绩单，只能再带两样",
+          "（其余带不走的旧物会留在门后）",
           req,
           cands,
           self.hs,
@@ -838,7 +842,7 @@ function game.new(args, shared_log)
                 self.store:clear_diary()
                 self:load_map("apartment")
                 self.ui:open_dialogue({
-                  "醒来时已是十二月二十九日。窗外的天灰白一片。",
+                  "你醒来时已是十二月二十九日。窗外天色灰白。",
                 })
               end
             end)
@@ -856,51 +860,54 @@ function game.new(args, shared_log)
       self.hs:inject_forced_item("phone")
       self.aud:play_sfx("sfx_squeeze", 0.85)
       self.ui:open_dialogue({
-        "写着「藤原」的塑料工牌和亮着微光的手机依次放进了手心。",
+        "印着「藤原」的塑料工牌和亮着屏幕的手机一并塞进了你手里。",
+        "双手被占满了（4/3），不先腾出一格空位就没法推开通道里的门。",
       }, function()
         if self.hs:is_overloaded() then
           self:open_hand_manage_prompt(
-            "手心满了 (4 / 3)",
-            "「工牌（藤原）」和「手机」占住了双手。必须先放下一件带过来的旧物。"
+            "手里拿不下了 (4 / 3)",
+            "工牌和手机眼下松不开手。先放下一件带过来的旧物。"
           )
         end
       end)
     elseif action_id == "subway_break_trigger" then
       if self.hs.night < 6 then
-        self.ui:open_dialogue({ "末班电车稳稳往前开着，乘客们各自低头看着手机屏幕。" })
+        self.ui:open_dialogue({ "末班电车顺着轨道往前开，车厢里的人各自低头盯着手机屏幕。" })
       elseif not self.hs.flags.subway_lights_dimmed then
         self.hs.flags.subway_lights_dimmed = true
         self.npcs = {}
         self.aud:play_sfx("sfx_door_open", 0.7)
         self.ui:open_dialogue({
-          "到站门开，车厢里的乘客照常鱼贯下车，没有人回头。",
-          "顶灯一节接一节暗了下去。广播依然礼貌而准点地报着下一站的名字。",
-          "车厢继续按时刻表往前开着。",
+          "到站门开，车厢里的乘客照常起身下车，没有人回头。",
+          "车顶灯管一节接一节熄了下去，报站广播仍按时刻表念着下一站站名。",
+          "空下来的车厢里，靠门一侧的绒布长椅腾出了位置。",
         })
       else
-        self.ui:open_dialogue({ "空车厢轻微地晃动着。广播按时响起，又归于安静。" })
+        self.ui:open_dialogue({ "空车厢顺着铁轨晃动。报站广播准点响起，又停了下去。" })
       end
     elseif action_id == "subway_badge_seat" then
       if self.hs:has_item("work_badge") then
         self.aud:play_sfx("sfx_sit", 0.65)
-        self.ui:open_choice("空着的电车座位。", {
-          { id = "drop", label = "把「工牌（藤原）」留在座位上" },
-          { id = "keep", label = "先拿着" },
+        self.ui:open_choice("空出来的电车长椅。", {
+          { id = "drop", label = "摘下「工牌（藤原）」留在座位上" },
+          { id = "keep", label = "继续戴着" },
         }, function(opt)
           if opt.id == "drop" then
             self.hs:unlock_forced_item("work_badge")
             self.hs:set_down_item("work_badge")
             self:save_suspend_now()
-            self.ui:open_dialogue({ "把写着「藤原」的工牌轻轻放在了蓝绿色绒布座位上。颈后松了一点。" })
+            self.ui:open_dialogue({
+              "你取下颈上的挂绳，把印着「藤原」的工牌放在蓝绿色绒布座位上。手心空出了一格。",
+            })
           end
         end)
       else
-        self.ui:open_dialogue({ "空荡的绒布座位摸起来有些微温。" })
+        self.ui:open_dialogue({ "空荡的绒布座位摸上去还留着一点余温。" })
       end
     elseif action_id == "store_phone_counter" then
       if self.hs:has_item("phone") then
-        self.ui:open_choice("便利店柜台边，手机屏幕微微发亮。", {
-          { id = "mute", label = "关掉手机放在柜台上" },
+        self.ui:open_choice("便利店收银台边，手里的手机屏幕还亮着。", {
+          { id = "mute", label = "关机并留在收银台一角" },
           { id = "keep", label = "继续拿在手里" },
         }, function(opt)
           if opt.id == "mute" then
@@ -910,28 +917,30 @@ function game.new(args, shared_log)
             self:save_suspend_now()
             self.aud:play_sfx("sfx_phone_vibe", 0.6)
             self.ui:open_dialogue({
-              "按下了关机键，屏幕上工作群和来电提示一起暗了下去。",
-              "便利店的自动门轻轻响了一声。",
+              "你长按电源键关了机，工作群和未读提醒一并黑了下去。",
+              "手心空出了一格。门口的自动感应门合拢时咔哒响了一声。",
             })
           end
         end)
       else
-        self.ui:open_dialogue({ "柜台玻璃擦得很干净。夜班店员轻轻点了一下头：「辛苦了。」" })
+        self.ui:open_dialogue({ "收银台玻璃擦得很干净。夜班店员朝你点了一下头：「辛苦了。」" })
       end
     elseif action_id == "pickup_hot_drink" then
       if self.hs:has_item("hot_drink") then
-        self.ui:open_dialogue({ "暖柜的玻璃门蒙着一层薄薄水汽。" })
+        self.ui:open_dialogue({ "暖柜玻璃门内侧凝着一层薄薄的水汽。" })
       else
         local ok = self.hs:pick_up_hand_item("hot_drink")
         if ok then
+          local form = self.hs:get_item_form("hot_drink")
           self.aud:play_sfx("sfx_pickup", 0.75)
           self:save_suspend_now()
           self.ui:open_dialogue({
-            "从暖柜里拿了一罐热饮，铁罐贴着掌心很暖和。",
+            "你从暖柜里取出一罐热饮，烫手的铁罐贴着冻僵的指节。",
+            form and form.effect or nil,
           })
         else
           self.ui:open_dialogue({
-            "双手都抓满了，腾不出手指去拿暖柜里的铁罐。",
+            "两只手都占满了（3/3），腾不出手指去拉开暖柜门。需先在菜单里放下一件随身物品，或去腾空双手。",
           })
         end
       end
@@ -941,25 +950,27 @@ function game.new(args, shared_log)
       end
       local ok = self.hs:pick_up_hand_item("stray_cat")
       if ok then
+        local form = self.hs:get_item_form("stray_cat")
         self.aud:play_sfx("sfx_cat", 0.75)
         self.npcs = {}
         self:save_suspend_now()
         self.ui:open_dialogue({
-          "蹲下来伸出手，灰猫慢吞吞地蹭了蹭掌心，跟在了脚边。",
+          "你蹲下来摊开手掌，灰猫凑过来嗅了嗅指尖，迈步跟在了你脚边。",
+          form and form.effect or nil,
         })
       else
         self.aud:play_sfx("sfx_cat", 0.65)
         self.ui:open_dialogue({
-          "灰猫抬头看了一眼她握得满满的双手，又慢慢蜷回了原处。",
+          "灰猫抬头看了一眼你攥满东西的双手（3/3），又缩回爪子蹲回墙根。腾出一格空手才能带它走。",
         })
       end
     elseif action_id == "enter_final_night_door" then
       if self.hs.night < 6 then
         self.aud:play_sfx("sfx_door_locked", 0.6)
-        self.ui:open_dialogue({ "门外还很安静，离除夕还有一天。回出租屋的床边醒来吧。" })
+        self.ui:open_dialogue({ "门外风声很紧，离年末最后一天还差一夜。先回出租屋的床边醒来吧。" })
       elseif not self.hs.flags.subway_lights_dimmed then
         self.aud:play_sfx("sfx_door_locked", 0.65)
-        self.ui:open_dialogue({ "换乘通道尽头传来末班电车进站的声音。" })
+        self.ui:open_dialogue({ "换乘通道那头传来末班电车进站的动静。" })
       else
         if self.transition then
           return
@@ -969,24 +980,24 @@ function game.new(args, shared_log)
           self.hs.night = 7
           self:load_map("apartment")
           self.ui:open_dialogue({
-            "十二月三十一日，大晦日。",
-            "远处传来很慢、很沉的除夜钟声。",
+            "十二月三十一日，跨年夜。",
+            "窗外隔着街区传来寺庙跨年的钟声，一下接一下，敲得很慢。",
           })
         end)
       end
 
-    -- === FINAL NIGHT (DEC 31 OMISOKA) & THREE EQUAL ENDINGS ===
+    -- === FINAL NIGHT (DEC 31) & THREE EQUAL ENDINGS ===
     elseif action_id == "final_chair" then
       self.hs:set_sitting(true)
       self.aud:play_sfx("sfx_sit", 0.6)
       local lines = {
         "屋里很静。你在旧椅子上坐了下来。",
-        "眼睛依然干干的，一滴眼泪也没有。",
+        "眼睛依然是干的，一滴眼泪也没有。",
       }
       if self.hs:has_item("mother_tape") and not self.hs.flags.final_tape_played then
         self.hs.flags.final_tape_played = true
         self.aud:play_bgm("amb_tape_hum")
-        lines[#lines + 1] = "手心里的旧磁带轻轻转了起来，屋里响起一小段熟悉的哼唱。"
+        lines[#lines + 1] = "手里的旧磁带转了起来，屋里响起母亲晒被子时常哼的那半段调子。"
       end
       self.ui:open_dialogue(lines)
     elseif action_id == "final_morning_window" then
@@ -1010,13 +1021,13 @@ function game.new(args, shared_log)
         else
           self.aud:play_sfx("sfx_sit", 0.55)
         end
-        local pause_line = (def and def.sleep_pause) or "手里的东西轻轻晃了一下。"
+        local pause_line = (def and def.sleep_pause) or "你手里的旧物碰了一下掌心。"
         self.ui:open_dialogue({ pause_line })
       elseif self.sleep_pause_idx == #held then
         self.sleep_pause_idx = self.sleep_pause_idx + 1
         self.aud:play_sfx("sfx_sit", 0.5)
         self.ui:open_dialogue({
-          "停在童年的旧床就在眼前，被角叠得像很多年前一样平整。",
+          "停在童年时的那张旧床就在眼前，被角折得和很多年前一样齐整。再往前一步，就会躺下去。",
         })
       else
         self:trigger_ending("sleep")
@@ -1068,8 +1079,9 @@ function game.new(args, shared_log)
                 self.aud:play_sfx("sfx_pickup", 0.75)
                 self:save_suspend_now()
                 self.ui:open_dialogue({
-                  "捡起了「" .. form.name .. "」。",
+                  "你捡起了「" .. form.name .. "」。",
                   form.desc,
+                  form.effect,
                 })
                 log_hit("pickup_act1", p.item_id)
                 return
@@ -1083,13 +1095,14 @@ function game.new(args, shared_log)
               self.aud:play_sfx("sfx_pickup", 0.75)
               self:save_suspend_now()
               self.ui:open_dialogue({
-                "捡起了「" .. form.name .. "」。",
+                "你捡起了「" .. form.name .. "」。",
                 form.desc,
+                form.effect,
               }, function()
                 if self.hs:is_overloaded() then
                   self:open_hand_manage_prompt(
-                    string.format("手心满了 (%d / 3)", #self.hs:get_held_ids()),
-                    "手里握得太满了，选择一件放下来腾出位置。"
+                    string.format("手里拿不下了 (%d / 3)", #self.hs:get_held_ids()),
+                    "两只手最多拿住三样，选一件松手放下来腾出空位。"
                   )
                 end
               end)
@@ -1125,15 +1138,15 @@ function game.new(args, shared_log)
         if d.target_map == "farewell_veranda" and self.hs.night == 1 then
           self.aud:play_sfx("sfx_door_locked", 0.55)
           self.ui:open_dialogue({
-            "门后很安静，今夜还推不开。",
+            "门后一点动静也没有，今夜还拉不开。",
           })
           log_hit("door_locked", d.target_map)
           return
         end
         if d.requires_not_overloaded and not self.hs:can_pass_doors() then
           self.aud:play_sfx("sfx_door_locked", 0.7)
-          self.ui:open_dialogue({ "手里抓得太满了，腾不出手推开门。" }, function()
-            self:open_hand_manage_prompt("手心满了", "必须先放下一件可以放下的东西。")
+          self.ui:open_dialogue({ "两只手抓得太满了（4/3），腾不出手去推门。" }, function()
+            self:open_hand_manage_prompt("手里拿不下了 (4 / 3)", "先松手放下一件旧物，才能推门离开。")
           end)
           log_hit("door_overloaded", d.target_map or d.action)
           return
@@ -1211,13 +1224,13 @@ function game.new(args, shared_log)
     }
     if self.hs.act >= 2 and #self.hs:get_held_ids() > 0 then
       local lbl = self.hs:is_overloaded()
-        and string.format("整理手心 (%d/3)", #self.hs:get_held_ids())
-        or "查看 / 放下手心物件"
+        and string.format("整理双手 (%d/3)", #self.hs:get_held_ids())
+        or "查看 / 放下手里的东西"
       entries[#entries + 1] = {
         label = lbl,
         on_confirm = function()
           self.ui:close_modal()
-          self:open_hand_manage_prompt(lbl, "选择一件未锁定的东西轻轻放下。")
+          self:open_hand_manage_prompt(lbl, "两只手最多拿住三样。选一件眼下松得开手的东西放下。")
         end,
       }
     end
