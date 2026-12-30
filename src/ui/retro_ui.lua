@@ -3,20 +3,35 @@
 local cjk_wrap = require("src.core.cjk_wrap")
 local utf8_util = require("src.core.utf8_util")
 local endings_data = require("src.content.mutsuki.endings")
+local flux = require("lib.flux")
 
 local retro_ui = {}
 
 local FONT_PATH = "assets/fonts/fusion-pixel/fusion-pixel-12px-proportional-zh_hans.otf"
 
-local function draw_frame(x, y, w, h, border_col)
+local function draw_frame(x, y, w, h, border_col, alpha)
+  local a = alpha or 1.0
   local bc = border_col or { 0.80, 0.82, 0.87, 1.0 }
-  love.graphics.setColor(0.055, 0.063, 0.098, 0.94)
+  love.graphics.setColor(0.055, 0.063, 0.098, 0.94 * a)
   love.graphics.rectangle("fill", x, y, w, h)
-  love.graphics.setColor(0.28, 0.31, 0.40, 1.0)
+  love.graphics.setColor(0.28, 0.31, 0.40, 1.0 * a)
   love.graphics.rectangle("line", x + 1, y + 1, w - 2, h - 2)
-  love.graphics.setColor(bc[1], bc[2], bc[3], bc[4] or 1.0)
+  love.graphics.setColor(bc[1], bc[2], bc[3], (bc[4] or 1.0) * a)
   love.graphics.rectangle("line", x + 4, y + 4, w - 8, h - 8)
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+local function load_optional_portrait(path)
+  if love.filesystem and love.filesystem.getInfo and love.filesystem.getInfo(path) then
+    local ok, img = pcall(love.graphics.newImage, path)
+    if ok and img then
+      if img.setFilter then
+        img:setFilter("nearest", "nearest")
+      end
+      return img
+    end
+  end
+  return nil
 end
 
 function retro_ui.new(items_image, log)
@@ -36,11 +51,21 @@ function retro_ui.new(items_image, log)
     end
   end
 
+  local portraits = {
+    child = load_optional_portrait("assets/portraits/mutsuki_child.png"),
+    teen = load_optional_portrait("assets/portraits/mutsuki_teen.png"),
+    adult = load_optional_portrait("assets/portraits/mutsuki_adult.png"),
+  }
+
   local ui = {
     font_main = font_main,
     font_small = font_small,
     items_image = items_image,
     item_quads = item_quads,
+    portraits = portraits,
+    active_portrait_key = "adult",
+    dlg_anim = { alpha = 1, offset_y = 0 },
+    choice_anim = { alpha = 1, offset_y = 0 },
     log = log,
     dialogue = nil,
     choice = nil,
@@ -50,6 +75,12 @@ function retro_ui.new(items_image, log)
     toast_text = nil,
     toast_timer = 0,
   }
+
+  function ui:set_active_portrait(key)
+    if key == "child" or key == "teen" or key == "adult" then
+      self.active_portrait_key = key
+    end
+  end
 
   local function log_ui(tag, fields)
     if ui.log then
@@ -94,12 +125,14 @@ function retro_ui.new(items_image, log)
     if type(lines) == "string" then
       lines = { lines }
     end
+    local has_portrait = (self.portraits and self.portraits[self.active_portrait_key] ~= nil)
+    local wrap_w = has_portrait and 444 or 540
     local pages = {}
     if type(lines) == "table" then
       for i = 1, #lines do
         local raw = lines[i]
         if type(raw) == "string" and #raw > 0 then
-          local wrapped = cjk_wrap.wrap(raw, 552, measure_main)
+          local wrapped = cjk_wrap.wrap(raw, wrap_w, measure_main)
           local total = utf8_util.len(table.concat(wrapped))
           if total > 0 then
             pages[#pages + 1] = {
@@ -125,8 +158,12 @@ function retro_ui.new(items_image, log)
       shown_chars = 0,
       char_acc = 0,
       on_done = on_done,
+      portrait_key = self.active_portrait_key,
     }
-    log_ui("ui_open", { kind = "dialogue", pages = #pages })
+    self.dlg_anim.alpha = 0.0
+    self.dlg_anim.offset_y = 10
+    flux.to(self.dlg_anim, 0.18, { alpha = 1.0, offset_y = 0 }):ease("quadout")
+    log_ui("ui_open", { kind = "dialogue", pages = #pages, portrait = self.active_portrait_key })
   end
 
   function ui:open_choice(prompt, options, on_select, allow_cancel)
@@ -143,6 +180,9 @@ function retro_ui.new(items_image, log)
       on_select = on_select,
       allow_cancel = allow_cancel ~= false,
     }
+    self.choice_anim.alpha = 0.0
+    self.choice_anim.offset_y = 8
+    flux.to(self.choice_anim, 0.16, { alpha = 1.0, offset_y = 0 }):ease("quadout")
     log_ui("ui_open", { kind = "choice", options = #options, prompt = prompt })
   end
 
@@ -461,7 +501,7 @@ function retro_ui.new(items_image, log)
 
       local cue = hand_st.is_burying_face and "把脸埋在枕头里……  （按任意键起身）"
         or (hand_st.is_sitting and "坐着休息中  （按 C 或方向键起身）"
-        or "Z 调查   C 坐下   Esc 菜单   F4 全屏")
+        or "Z 调查   Shift 轻跑   C 坐下   Esc 菜单")
       love.graphics.setColor(0.72, 0.75, 0.82, 0.78)
       love.graphics.print(cue, 18, 456)
       draw_facing_cue()
@@ -520,7 +560,7 @@ function retro_ui.new(items_image, log)
     love.graphics.setColor(0.68, 0.71, 0.78, 0.72)
     local hint = hand_st.is_sitting
       and "安静地坐着  （按 C 或移动起身）"
-      or "Z 调查   Q/E 切换心象   C 坐下   Esc 菜单"
+      or "Z 调查   Shift 轻跑   Q/E 心象   C 坐下   Esc"
     love.graphics.print(hint, 18, 456)
     draw_facing_cue()
     love.graphics.setColor(1, 1, 1, 1)
@@ -550,9 +590,24 @@ function retro_ui.new(items_image, log)
     if self.dialogue then
       local dlg = self.dialogue
       local page = dlg.pages[dlg.page_idx]
-      draw_frame(24, 336, 592, 124)
+      local da = self.dlg_anim.alpha or 1.0
+      local dy = math.floor(self.dlg_anim.offset_y or 0)
+      local box_y = 336 + dy
+      draw_frame(24, box_y, 592, 124, nil, da)
+
+      local pkey = dlg.portrait_key or self.active_portrait_key
+      local pimg = self.portraits and self.portraits[pkey]
+      local text_x = 44
+      if pimg then
+        love.graphics.setColor(0.28, 0.31, 0.40, 0.9 * da)
+        love.graphics.rectangle("line", 38, box_y + 13, 98, 98)
+        love.graphics.setColor(1, 1, 1, da)
+        love.graphics.draw(pimg, 39, box_y + 14)
+        text_x = 150
+      end
+
       love.graphics.setFont(self.font_main)
-      love.graphics.setColor(0.93, 0.91, 0.87, 1.0)
+      love.graphics.setColor(0.93, 0.91, 0.87, da)
       local rem = dlg.shown_chars
       for i = 1, #page.lines do
         local line = page.lines[i]
@@ -561,33 +616,48 @@ function retro_ui.new(items_image, log)
           break
         end
         local slice = (rem >= llen) and line or utf8_util.sub(line, 1, rem)
-        love.graphics.print(slice, 44, 354 + (i - 1) * 32)
+        love.graphics.print(slice, text_x, box_y + 18 + (i - 1) * 32)
         rem = rem - llen
       end
       if dlg.shown_chars >= page.total_chars then
         love.graphics.setFont(self.font_small)
-        love.graphics.setColor(0.84, 0.80, 0.68, 0.85)
-        love.graphics.print("▼", 594, 438)
+        love.graphics.setColor(0.84, 0.80, 0.68, 0.85 * da)
+        love.graphics.print("▼", 594, box_y + 102)
       end
     end
 
     if self.choice then
       local ch = self.choice
-      local box_h = 54 + #ch.options * 34
-      local box_y = math.floor((480 - box_h) / 2)
-      draw_frame(112, box_y, 416, box_h)
+      local ca = self.choice_anim.alpha or 1.0
+      local cy_off = math.floor(self.choice_anim.offset_y or 0)
+      local prompt_lines = cjk_wrap.wrap(ch.prompt or "", 392, measure_small)
+      local max_opt_w = 0
+      for _, opt in ipairs(ch.options) do
+        local ow = measure_main("▸ " .. (opt.label or ""))
+        if ow > max_opt_w then
+          max_opt_w = ow
+        end
+      end
+      local box_w = math.min(580, math.max(416, max_opt_w + 56))
+      local box_x = math.floor((640 - box_w) / 2)
+      local box_h = 34 + #prompt_lines * 18 + #ch.options * 34
+      local box_y = math.floor((480 - box_h) / 2) + cy_off
+      draw_frame(box_x, box_y, box_w, box_h, nil, ca)
       love.graphics.setFont(self.font_small)
-      love.graphics.setColor(0.75, 0.77, 0.83, 1.0)
-      love.graphics.print(ch.prompt or "", 134, box_y + 16)
+      love.graphics.setColor(0.75, 0.77, 0.83, ca)
+      for pi, pline in ipairs(prompt_lines) do
+        love.graphics.print(pline, box_x + 22, box_y + 14 + (pi - 1) * 18)
+      end
       love.graphics.setFont(self.font_main)
+      local opts_start_y = box_y + 22 + #prompt_lines * 18
       for i, opt in ipairs(ch.options) do
-        local oy = box_y + 42 + (i - 1) * 34
+        local oy = opts_start_y + (i - 1) * 34
         if i == ch.idx then
-          love.graphics.setColor(0.96, 0.91, 0.76, 1.0)
-          love.graphics.print("▸ " .. opt.label, 132, oy)
+          love.graphics.setColor(0.96, 0.91, 0.76, ca)
+          love.graphics.print("▸ " .. opt.label, box_x + 20, oy)
         else
-          love.graphics.setColor(0.76, 0.78, 0.84, 1.0)
-          love.graphics.print("  " .. opt.label, 132, oy)
+          love.graphics.setColor(0.76, 0.78, 0.84, ca)
+          love.graphics.print("  " .. opt.label, box_x + 20, oy)
         end
       end
     end

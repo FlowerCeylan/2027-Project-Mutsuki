@@ -2,6 +2,7 @@
 -- Supports desktop fullscreen (Alt+Enter / F4), sharp-bilinear scaling on non-integer displays,
 -- and smooth perception-lens post-processing shader with safe fallback on older GPUs.
 local display_math = require("src.core.display_math")
+local ok_ms, moonshine = pcall(require, "lib.moonshine")
 
 local display = {}
 
@@ -84,18 +85,41 @@ function display.new()
   local ok_sharp, sharp_shader = pcall(love.graphics.newShader, SHARP_BILINEAR_GLSL)
   local ok_lens, lens_shader = pcall(love.graphics.newShader, LENS_POST_GLSL)
 
+  -- Optional moonshine atmospheric post-processing chain wrapping the world->UI composite (640x480).
+  local ms_chain = nil
+  if ok_ms and moonshine and ok_lens and lens_shader and love.graphics.getCanvas then
+    local ok_chain, chain = pcall(function()
+      local c = moonshine(display_math.UI_W, display_math.UI_H, moonshine.effects.glow)
+        .chain(moonshine.effects.filmgrain)
+        .chain(moonshine.effects.vignette)
+      c.glow.min_luma = 0.72
+      c.glow.strength = 1.4
+      c.filmgrain.size = 2
+      c.filmgrain.opacity = 0.04
+      c.vignette.radius = 0.92
+      c.vignette.softness = 0.55
+      c.vignette.opacity = 0.22
+      c.vignette.color = { 10, 11, 18 }
+      return c
+    end)
+    if ok_chain and chain then
+      ms_chain = chain
+    end
+  end
+
   local disp = {
     world_canvas = world_canvas,
     ui_canvas = ui_canvas,
     sharp_shader = ok_sharp and sharp_shader or nil,
     lens_shader = ok_lens and lens_shader or nil,
+    moonshine_chain = ms_chain,
     integer_only = false,
     fade = 0.0,
     cur_lens = {
       tint = { 1.0, 1.0, 1.0 },
       saturation = 1.0,
       warmth = 0.0,
-      vignette = 0.18,
+      vignette = 0.14,
     },
     viewport = nil,
   }
@@ -134,7 +158,10 @@ function display.new()
     self.cur_lens.tint[3] = lerp(self.cur_lens.tint[3], tt[3], rate)
     self.cur_lens.saturation = lerp(self.cur_lens.saturation, target_lens.saturation or 1.0, rate)
     self.cur_lens.warmth = lerp(self.cur_lens.warmth, target_lens.warmth or 0.0, rate)
-    self.cur_lens.vignette = lerp(self.cur_lens.vignette, target_lens.vignette or 0.18, rate)
+    self.cur_lens.vignette = lerp(self.cur_lens.vignette, target_lens.vignette or 0.14, rate)
+    if self.moonshine_chain then
+      self.moonshine_chain.vignette.opacity = math.min(0.45, 0.14 + self.cur_lens.vignette * 0.7)
+    end
   end
 
   function disp:begin_world()
@@ -148,17 +175,25 @@ function display.new()
     love.graphics.clear(0.055, 0.063, 0.094, 1.0)
     love.graphics.setColor(1, 1, 1, 1)
 
-    -- Composite the 320x240 world canvas onto the 640x480 UI canvas at exact 2x with lens shader.
-    if self.lens_shader then
-      love.graphics.setShader(self.lens_shader)
-      self.lens_shader:send("u_tint", self.cur_lens.tint)
-      self.lens_shader:send("u_saturation", self.cur_lens.saturation)
-      self.lens_shader:send("u_warmth", self.cur_lens.warmth)
-      self.lens_shader:send("u_vignette", self.cur_lens.vignette)
-      self.lens_shader:send("u_fade", self.fade)
+    -- Composite the 320x240 world canvas onto the 640x480 UI canvas at exact 2x with lens + moonshine.
+    local function draw_world_with_lens()
+      if self.lens_shader then
+        love.graphics.setShader(self.lens_shader)
+        self.lens_shader:send("u_tint", self.cur_lens.tint)
+        self.lens_shader:send("u_saturation", self.cur_lens.saturation)
+        self.lens_shader:send("u_warmth", self.cur_lens.warmth)
+        self.lens_shader:send("u_vignette", self.cur_lens.vignette)
+        self.lens_shader:send("u_fade", self.fade)
+      end
+      love.graphics.draw(self.world_canvas, 0, 0, 0, 2, 2)
+      love.graphics.setShader()
     end
-    love.graphics.draw(self.world_canvas, 0, 0, 0, 2, 2)
-    love.graphics.setShader()
+
+    if self.moonshine_chain then
+      self.moonshine_chain(draw_world_with_lens)
+    else
+      draw_world_with_lens()
+    end
 
     if not self.lens_shader and self.fade > 0.001 then
       love.graphics.setColor(0.055, 0.063, 0.094, self.fade)

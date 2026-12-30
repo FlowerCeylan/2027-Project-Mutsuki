@@ -15,10 +15,15 @@ local reality_data = require("src.content.mutsuki.reality")
 local maps_data = require("src.content.mutsuki.maps")
 local endings_data = require("src.content.mutsuki.endings")
 
+local bump = require("lib.bump")
+local anim8 = require("lib.anim8")
+local flux = require("lib.flux")
+
 local game = {}
 
 local TILE = 16
-local BASE_SPEED = 56
+local BASE_SPEED = 66
+local RUN_MULT = 1.55
 local FOOT_HALF_W = 4.5
 local FOOT_HALF_H = 3.0
 
@@ -123,6 +128,22 @@ function game.new(args, shared_log)
   local sprite_cw = math.floor(mc_w / 3)
   local sprite_ch = math.floor(mc_h / 5)
 
+  local mutsuki_grid = anim8.newGrid(sprite_cw, sprite_ch, mc_w, mc_h)
+  local mutsuki_anims = {
+    down = anim8.newAnimation(mutsuki_grid(2, 1, 1, 1, 3, 1, 1, 1), 0.16),
+    up = anim8.newAnimation(mutsuki_grid(2, 2, 1, 2, 3, 2, 1, 2), 0.16),
+    left = anim8.newAnimation(mutsuki_grid(2, 3, 1, 3, 3, 3, 1, 3), 0.16),
+    right = anim8.newAnimation(mutsuki_grid(2, 4, 1, 4, 3, 4, 1, 4), 0.16),
+  }
+
+  local shadow_img = nil
+  if love.filesystem and love.filesystem.getInfo and love.filesystem.getInfo("assets/sprites/shadow_mutsuki.png") then
+    local ok_sh, s_img = pcall(love.graphics.newImage, "assets/sprites/shadow_mutsuki.png")
+    if ok_sh and s_img then
+      shadow_img = s_img
+    end
+  end
+
   local g = {
     log = log,
     disp = disp,
@@ -141,6 +162,10 @@ function game.new(args, shared_log)
     mutsuki_cw = sprite_cw,
     mutsuki_ch = sprite_ch,
     mutsuki_quads = slice_quads(mutsuki_imgs.child, sprite_cw, sprite_ch),
+    mutsuki_anims = mutsuki_anims,
+    shadow_img = shadow_img,
+    bump_world = nil,
+    bump_player = { kind = "player" },
 
     screen = "advisory", -- "advisory" | "title" | "play" | "ending_card"
     title_cursor = 1,
@@ -267,6 +292,15 @@ function game.new(args, shared_log)
     self.sleep_pause_idx = 0
     self.hs:set_sitting(false)
     self.hs:set_burying_face(false)
+    if self.ui and self.ui.set_active_portrait then
+      if m.realm == "dream_childhood" then
+        self.ui:set_active_portrait("child")
+      elseif m.realm == "dream_adolescence" then
+        self.ui:set_active_portrait("teen")
+      else
+        self.ui:set_active_portrait("adult")
+      end
+    end
     self:refresh_ruin_doors()
 
     self.npcs = {}
@@ -294,6 +328,31 @@ function game.new(args, shared_log)
     end
 
     rebuild_particles(self, m.weather or "none")
+    -- Build bump.lua sliding collision world for this map.
+    local bw = bump.newWorld(TILE)
+    for ty = 1, m.h do
+      for tx = 1, m.w do
+        if m.solid[ty] and m.solid[ty][tx] then
+          bw:add({ kind = "wall", tx = tx, ty = ty }, (tx - 1) * TILE, (ty - 1) * TILE, TILE, TILE)
+        end
+      end
+    end
+    for _, p in ipairs(m.props or {}) do
+      if p.solid and not (m.solid[p.y] and m.solid[p.y][p.x]) then
+        bw:add({ kind = "prop", id = p.id or p.label }, (p.x - 1) * TILE, (p.y - 1) * TILE, TILE, TILE)
+      end
+    end
+    for _, npc in ipairs(self.npcs) do
+      bw:add(npc, npc.x - 5, npc.y - 4, 10, 8)
+    end
+    -- World border guard rails
+    bw:add({ kind = "border" }, -TILE, -TILE, (m.w + 2) * TILE, TILE)
+    bw:add({ kind = "border" }, -TILE, m.h * TILE, (m.w + 2) * TILE, TILE)
+    bw:add({ kind = "border" }, -TILE, 0, TILE, m.h * TILE)
+    bw:add({ kind = "border" }, m.w * TILE, 0, TILE, m.h * TILE)
+    bw:add(self.bump_player, self.px - FOOT_HALF_W, self.py - FOOT_HALF_H, FOOT_HALF_W * 2, FOOT_HALF_H * 2)
+    self.bump_world = bw
+
     -- On Dec 31 (Night 7 Omisoka), the 1K apartment carries distant Joya no Kane chimes.
     local bgm_id = m.bgm
     if m.id == "apartment" and self.hs.night == 7 then
@@ -364,6 +423,9 @@ function game.new(args, shared_log)
       self.px = snap.px
       self.py = snap.py
       self.dir = snap.dir or "down"
+      if self.bump_world and self.bump_world:hasItem(self.bump_player) then
+        self.bump_world:update(self.bump_player, self.px - FOOT_HALF_W, self.py - FOOT_HALF_H)
+      end
     end
   end
 
@@ -1207,36 +1269,54 @@ function game.new(args, shared_log)
     self.ui:open_pause_modal(entries)
   end
 
-  --- Smooth movement with compact foot hitbox and gentle corner-sliding past 1-tile doorways.
+  --- Smooth movement with bump.lua sliding collision and gentle corner-nudge past 1-tile doorways.
   function g:try_move(dx, dy, step)
+    if self.bump_world and self.bump_world:hasItem(self.bump_player) then
+      local cur_x = self.px - FOOT_HALF_W
+      local cur_y = self.py - FOOT_HALF_H
+      local goal_x = cur_x + dx * step
+      local goal_y = cur_y + dy * step
+      local actual_x, actual_y, _, len = self.bump_world:move(self.bump_player, goal_x, goal_y, function()
+        return "slide"
+      end)
+      self.px = actual_x + FOOT_HALF_W
+      self.py = actual_y + FOOT_HALF_H
+      -- If pure axis movement is completely blocked by a doorway edge, apply subtle corner nudge.
+      if len > 0 and math.abs(actual_x - cur_x) < 0.05 and math.abs(actual_y - cur_y) < 0.05 then
+        local nudge = step * 0.65
+        if dx ~= 0 and dy == 0 then
+          if not self:is_solid_at(self.px + dx * step, self.py - 4)
+              and not self:is_solid_at(self.px, self.py - nudge) then
+            self.py = self.py - nudge
+            self.bump_world:update(self.bump_player, self.px - FOOT_HALF_W, self.py - FOOT_HALF_H)
+          elseif not self:is_solid_at(self.px + dx * step, self.py + 4)
+              and not self:is_solid_at(self.px, self.py + nudge) then
+            self.py = self.py + nudge
+            self.bump_world:update(self.bump_player, self.px - FOOT_HALF_W, self.py - FOOT_HALF_H)
+          end
+        elseif dy ~= 0 and dx == 0 then
+          if not self:is_solid_at(self.px - 4, self.py + dy * step)
+              and not self:is_solid_at(self.px - nudge, self.py) then
+            self.px = self.px - nudge
+            self.bump_world:update(self.bump_player, self.px - FOOT_HALF_W, self.py - FOOT_HALF_H)
+          elseif not self:is_solid_at(self.px + 4, self.py + dy * step)
+              and not self:is_solid_at(self.px + nudge, self.py) then
+            self.px = self.px + nudge
+            self.bump_world:update(self.bump_player, self.px - FOOT_HALF_W, self.py - FOOT_HALF_H)
+          end
+        end
+      end
+      return
+    end
+
     local nx = self.px + dx * step
     local ny = self.py + dy * step
 
-    if dx ~= 0 then
-      if not self:is_solid_at(nx, self.py) then
-        self.px = nx
-      elseif dy == 0 then
-        -- Gentle corner nudge around doorway frames when moving purely horizontally.
-        local nudge = step * 0.65
-        if not self:is_solid_at(nx, self.py - 4) and not self:is_solid_at(self.px, self.py - nudge) then
-          self.py = self.py - nudge
-        elseif not self:is_solid_at(nx, self.py + 4) and not self:is_solid_at(self.px, self.py + nudge) then
-          self.py = self.py + nudge
-        end
-      end
+    if dx ~= 0 and not self:is_solid_at(nx, self.py) then
+      self.px = nx
     end
-
-    if dy ~= 0 then
-      if not self:is_solid_at(self.px, ny) then
-        self.py = ny
-      elseif dx == 0 then
-        local nudge = step * 0.65
-        if not self:is_solid_at(self.px - 4, ny) and not self:is_solid_at(self.px - nudge, self.py) then
-          self.px = self.px - nudge
-        elseif not self:is_solid_at(self.px + 4, ny) and not self:is_solid_at(self.px + nudge, self.py) then
-          self.px = self.px + nudge
-        end
-      end
+    if dy ~= 0 and not self:is_solid_at(self.px, ny) then
+      self.py = ny
     end
   end
 
@@ -1302,6 +1382,9 @@ function game.new(args, shared_log)
             npc.dir = -1
           end
         end
+        if self.bump_world and self.bump_world:hasItem(npc) then
+          self.bump_world:update(npc, npc.x - 5, npc.y - 4)
+        end
       end
     end
 
@@ -1357,19 +1440,25 @@ function game.new(args, shared_log)
     end
 
     local mult = self.hs:move_speed_multiplier()
+    local is_running = self.inp:is_down("run") and not self.hs:is_overloaded()
+    local run_scale = is_running and RUN_MULT or 1.0
     if (dx ~= 0 or dy ~= 0) and mult > 0 then
       if math.abs(dx) > math.abs(dy) then
         self.dir = dx < 0 and "left" or "right"
       else
         self.dir = dy < 0 and "up" or "down"
       end
-      self:try_move(dx, dy, BASE_SPEED * mult * dt)
+      self:try_move(dx, dy, BASE_SPEED * mult * run_scale * dt)
       self.moving = true
-      self.walk_timer = self.walk_timer + dt * (6.2 * mult)
+      local anim = self.mutsuki_anims[self.dir]
+      if anim then
+        anim:update(dt * mult * run_scale)
+      end
+      self.walk_timer = self.walk_timer + dt * (6.2 * mult * run_scale)
       self.step_sfx_timer = self.step_sfx_timer + dt
-      if self.step_sfx_timer >= (0.34 / math.max(0.5, mult)) then
+      if self.step_sfx_timer >= (0.31 / math.max(0.5, mult * run_scale)) then
         self.step_sfx_timer = 0
-        self.aud:play_sfx("sfx_step", 0.38, 0.94 + math.random() * 0.12)
+        self.aud:play_sfx("sfx_step", is_running and 0.44 or 0.36, 0.94 + math.random() * 0.12)
       end
 
       local ty = math.floor(self.py / TILE) + 1
@@ -1383,6 +1472,10 @@ function game.new(args, shared_log)
       self.moving = false
       self.walk_timer = 0
       self.step_sfx_timer = 0.25
+      local anim = self.mutsuki_anims[self.dir]
+      if anim then
+        anim:gotoFrame(2)
+      end
     end
   end
 
@@ -1470,6 +1563,7 @@ function game.new(args, shared_log)
     end
     local clamped_dt = math.min(dt, 0.05)
     self.clock = self.clock + clamped_dt
+    flux.update(clamped_dt)
 
     if self.inp:was_pressed("fullscreen") then
       self.disp:toggle_fullscreen()
@@ -1748,11 +1842,33 @@ function game.new(args, shared_log)
       local pillow_y = m.pillow_pos and m.pillow_pos.y or (2 * TILE + 6 - ch)
       local draw_x = self.hs.is_burying_face and pillow_x or math.floor(self.px - half_w)
       local draw_y = self.hs.is_burying_face and pillow_y or math.floor(self.py - foot_off)
+
+      local quad_to_draw = self.mutsuki_quads[row][col]
+      if not self.hs.is_burying_face and not self.hs.is_sitting then
+        local anim = self.mutsuki_anims and self.mutsuki_anims[self.dir]
+        if anim and anim.frames then
+          quad_to_draw = anim.frames[anim.position] or quad_to_draw
+        end
+      end
+
+      -- Draw grounded drop shadow generated by pixelwright beneath Mutsuki (except pillow pose)
+      if self.shadow_img and not self.hs.is_burying_face then
+        local sw, sh = self.shadow_img:getDimensions()
+        n = n + 1
+        dlist[n] = {
+          y = self.py - 0.5,
+          img = self.shadow_img,
+          quad = nil,
+          x = math.floor(self.px - sw / 2),
+          dy = math.floor(self.py - sh / 2 + 2),
+        }
+      end
+
       n = n + 1
       dlist[n] = {
         y = self.py,
         img = sprite_img,
-        quad = self.mutsuki_quads[row][col],
+        quad = quad_to_draw,
         x = draw_x,
         dy = draw_y,
       }
@@ -1764,22 +1880,27 @@ function game.new(args, shared_log)
     table.sort(dlist, sort_draw_items)
     for i = 1, n do
       local item = dlist[i]
-      love.graphics.draw(item.img, item.quad, item.x, item.dy)
+      if item.quad then
+        love.graphics.draw(item.img, item.quad, item.x, item.dy)
+      else
+        love.graphics.draw(item.img, item.x, item.dy)
+      end
     end
 
-    -- 5. Optional foreground lighting overlay or subtle ambient light pools
+    -- 5. Optional foreground lighting overlay or subtle ambient light pools (with gentle lamp breathing)
     local fg_img = get_room_image(m.fg_image)
+    local breath = 0.85 + 0.15 * math.sin(self.clock * 1.4)
     if fg_img then
-      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.setColor(1, 1, 1, 0.92 + 0.08 * breath)
       love.graphics.draw(fg_img, 0, 0)
     elseif m.id == "apartment" or m.id == "adolescent_bedroom" then
-      love.graphics.setColor(0.95, 0.84, 0.56, 0.08)
+      love.graphics.setColor(0.95, 0.84, 0.56, 0.09 * breath)
       love.graphics.rectangle("fill", 7 * TILE - 4, 1 * TILE + 4, 24, 24)
     elseif m.id == "apartment_morning" then
-      love.graphics.setColor(0.98, 0.94, 0.80, 0.14)
+      love.graphics.setColor(0.98, 0.94, 0.80, 0.14 * breath)
       love.graphics.rectangle("fill", 2 * TILE, 1 * TILE, 64, 56)
     elseif m.id == "farewell_room" then
-      love.graphics.setColor(0.92, 0.94, 0.98, 0.11)
+      love.graphics.setColor(0.92, 0.94, 0.98, 0.11 * breath)
       love.graphics.rectangle("fill", 5 * TILE - 4, 1 * TILE, 24, 34)
     end
     love.graphics.setColor(1, 1, 1, 1)

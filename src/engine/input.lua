@@ -14,6 +14,7 @@ local KEY_MAP = {
   lens_next = { "e", "tab" },
   vol_down = { "-", "kp-" },
   vol_up = { "=", "kp+" },
+  run = { "lshift", "rshift" },
 }
 
 local PAD_MAP = {
